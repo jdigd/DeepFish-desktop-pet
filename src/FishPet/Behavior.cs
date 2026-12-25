@@ -221,6 +221,9 @@ internal sealed class Behavior
     internal Func<bool>? Smitten { get; set; }
     // 专注模式（番茄钟）：待机只做安静的小动作，不嘀咕、不演小剧场、不报时（本机加，2026-11-08）。
     internal bool Quiet { get; set; }
+    // 轻量桌面感知（本机加，2026-12-26）：缘在看番、打游戏、开着全屏程序时，待机只做安静的小动作，
+    // 不嘀咕、不报时、不演小剧场；和 Quiet（专注陪伴，连被碰的反应也收着）分开，被碰照常会应。
+    internal bool DoNotDisturb { get; set; }
     private static readonly string[] QuietMoods = ["思考", "发呆", "歪头"];
 
     internal void Click(string zone, DateTime now, int side = 1)
@@ -296,8 +299,9 @@ internal sealed class Behavior
         if (mood != null && now >= moodUntil) EndMood();
         if (speaking || dragging || Touching || mood != null) return;
         var local = now.ToLocalTime();
+        var hush = Quiet || DoNotDisturb;
         // 整点报时：每个钟点最多一次，不受“隔多久做一个小动作”的限制。
-        if (!Quiet && local.Minute < ChimeMinutes && lastChime != (local.Date, local.Hour) && ChimeTexts is { } chimes && chimes(local) is { Length: > 0 } hourly && ChimeBlocked?.Invoke() != true)
+        if (!hush && local.Minute < ChimeMinutes && lastChime != (local.Date, local.Hour) && ChimeTexts is { } chimes && chimes(local) is { Length: > 0 } hourly && ChimeBlocked?.Invoke() != true)
         {
             lastChime = (local.Date, local.Hour);
             nextIdle = now.AddSeconds(intervalSeconds);
@@ -308,12 +312,12 @@ internal sealed class Behavior
         nextIdle = now.AddSeconds(intervalSeconds);
         // Never the same one twice in a row.
         int hour = local.Hour;
-        var actions = (Quiet ? QuietMoods : IdleMoods).Where(name => name != lastIdle).ToArray();
+        var actions = (hush ? QuietMoods : IdleMoods).Where(name => name != lastIdle).ToArray();
         // 三类（待机小动作 / 固定嘀咕 / 小剧场）先平分：从有内容的几类里等概率挑一类，再在这一类里挑一条。
         // （本机改，2026-11-06；原来是每条权重 1 混在一起抽，条数多的那类占大头。）
         // 类内：小动作夜里犯困的权重高；嘀咕、小剧场按条件加权（不符合条件的这次不抽）；类里一条都抽不了就不算这一类。
-        var texts = Quiet ? [] : Weighted(TextIdleMoods, TextWeight, local);
-        var plays = Quiet ? [] : Weighted(SkitIdleMoods, SkitWeightOf, local);
+        var texts = hush ? [] : Weighted(TextIdleMoods, TextWeight, local);
+        var plays = hush ? [] : Weighted(SkitIdleMoods, SkitWeightOf, local);
         // 三类的比例（用户 2026-11-14 改）：待机小动作 35、固定嘀咕 35、小剧场 30，也就是前两类合起来约 7 成、小剧场约 3 成。
         // 某一类这次抽不了就不参加，剩下的按各自的比例分（比如没有小剧场可抽，小动作和嘀咕各一半）。
         // 原来“超过 12 分钟没演小剧场就直接演”的规则去掉了；小剧场里按日期、时段、亲密度的加权不变。
@@ -361,4 +365,3 @@ internal sealed class Behavior
         return items[^1].Name;
     }
 }
-

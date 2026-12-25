@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -143,6 +143,7 @@ internal sealed partial class PetWindow : Window
         behavior = new Behavior(Send, () => [.. settings.Outfit, .. body.Overlays], new Random()) { HandBusy = () => body.HandUp, Ended = body.Restore, IdleStarted = name => OnIdleStarted(name), TextIdle = text => PlayTextIdle(text), TextIdleMoods = textCues.Keys.ToArray(), SkitIdle = name => PlaySkit(name), SkitIdleMoods = skits.Keys.ToArray(),
             TextWeight = (name, local) => WeightOf(textConds, name, local), SkitWeightOf = (name, local) => WeightOf(skitConds, name, local),
             ChimeTexts = ChimeNow, ChimeBlocked = () => MutterBlocked || textIdleActive, Smitten = () => affection.Level >= Affection.Levels.Length };
+        LoadCareFile(); // 关心台词（2026-12-26）：在 behavior 建好之后才加，不进待机随机抽签
         ApplySize();
         Place();
         timer = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher);
@@ -723,7 +724,7 @@ internal sealed partial class PetWindow : Window
 
     private async void MutterFor(string action)
     {
-        if (FocusWork) return; // 专注陪伴期间不嘀咕（本机加，2026-11-09）
+        if (FocusWork || behavior.DoNotDisturb) return; // 专注陪伴期间不嘀咕（本机加，2026-11-09）；缘在看番打游戏时也不嘀咕（2026-12-26）
         if (string.IsNullOrWhiteSpace(settings.LlmApiKey)) return;
         if (random.NextDouble() > settings.MutterChance) return; // 随机概率，避免太吵
         if (MutterBlocked) return;
@@ -751,7 +752,7 @@ internal sealed partial class PetWindow : Window
     // 抽到固定文本：显示文本 + 按文本配的表情动作 + 临时道具。
     private async void PlayTextIdle(string text)
     {
-        if (FocusWork) return; // 专注时不嘀咕
+        if (FocusWork || behavior.DoNotDisturb) return; // 专注时不嘀咕；缘在看番打游戏时也安静（2026-12-26）
         if (MutterBlocked) return;
         int token = ++mutterToken;
         textIdleActive = true;
@@ -773,7 +774,7 @@ internal sealed partial class PetWindow : Window
     // 小剧场：几句话 + 动作 + 道具连着演。force：演示用，不受「刚说完要安静」限制。
     private async void PlaySkit(string name, bool force = false)
     {
-        if (FocusWork && !force) return; // 专注陪伴期间不演小剧场（连语音一起停）
+        if ((FocusWork || behavior.DoNotDisturb) && !force) return; // 专注陪伴、或缘在看番打游戏时，不演小剧场（连语音一起停）
         if (!skits.TryGetValue(name, out var skit) || (!force && MutterBlocked)) return;
         int token = ++mutterToken;
         skitToken = token; // 演出期间暂时不跟鼠标（Tick 里看 SkitOn）；被打断时 mutterToken 一变就自动算演完
@@ -1788,6 +1789,7 @@ internal sealed partial class PetWindow : Window
         update = updates.Latest is { } found ? new { current = found.Current, latest = found.Latest, behind = found.Behind, changes = found.Changes, guide = found.Guide } : null,
         idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
         foreground = FrontWindow.Describe(), // 轻量桌面感知（本机加，2026-12-26）：前台窗口的进程名、标题、归类
+        desk = new { hush = behavior.DoNotDisturb, workSeconds = FrontWindow.WorkSeconds, careAfterSeconds = CareAfterSeconds }, // 桌面感知的回应：现在安不安静、连着忙了多久
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
         affection = AffectionState(), focus = FocusState(), memory = MemoryState(), // 亲密度、番茄钟、记忆条数（本机加，2026-11-08）

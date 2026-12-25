@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+namespace FishPet;
+
+// 轻量桌面感知的「回应」（本机加，2026-12-26）：
+//   · 缘在看番、看视频、打游戏、全屏程序时，Behavior.DoNotDisturb 让待机只做安静的小动作（在 PetWindow.Bond.cs 里每帧同步）。
+//   · 缘对着代码/终端/文档/设计连着忙了 45 分钟还没起身，她空闲时从 care.txt 里递一句关心（同一个应用连着忙才算，中间切走 2 分钟内回来不断）。
+internal sealed partial class PetWindow
+{
+    private sealed record CareLine(string Text, Condition When);
+    private readonly List<CareLine> careLines = [];
+    private DateTime nextDeskCheck;
+    private long caredStretch;
+    private DateTime nextCareAt;
+    private string? lastCare;
+
+    internal const int CareAfterSeconds = 45 * 60;
+    internal const int CareEveryMinutes = 50;
+
+    // care.txt：每行「文本|动作|道具|条件」，道具、条件可省（没有道具但有条件时道具那栏留空）。
+    // 关心台词也放进 textCues / textProps，念的时候走和固定嘀咕同一条路（同一个气泡、同一副嗓子）；
+    // 但它们在 behavior 建好之后才加进来，不在待机随机抽签的名单里。
+    private void LoadCareFile()
+    {
+        try
+        {
+            foreach (var line in File.ReadAllLines(Path.Combine(Places.Root, "care.txt")))
+            {
+                if (line.TrimStart().StartsWith("//")) continue;
+                var parts = line.Split('|', 4);
+                if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1])) continue;
+                var when = Condition.Always;
+                if (parts.Length == 4 && !string.IsNullOrWhiteSpace(parts[3]))
+                {
+                    var parsed = Condition.Parse(parts[3], out var bad);
+                    if (parsed == null) { Places.Log($"care.txt 的条件读不懂「{bad}」，这行先不用：{parts[0]}"); continue; }
+                    when = parsed;
+                }
+                var text = parts[0].Trim();
+                textCues[text] = parts[1].Trim();
+                if (parts.Length >= 3 && parts[2].Trim().Length > 0)
+                {
+                    var props = ParseProps(parts[2]);
+                    if (props.Length > 0) textProps[text] = props;
+                }
+                careLines.Add(new CareLine(text, when));
+            }
+            if (careLines.Count > 0) Places.Log($"桌面感知：读了 {careLines.Count} 句关心台词");
+        }
+        catch (Exception error) { Places.Log($"care.txt 读取失败：{error.Message}"); }
+    }
+
+    // 每帧都会叫，但两秒才真看一眼；她正忙/正说话/专注陪伴时都不插嘴。
+    private void DeskTick(DateTime now)
+    {
+        if (now < nextDeskCheck) return;
+        nextDeskCheck = now.AddSeconds(2);
+        if (careLines.Count == 0) return;
+        var stretch = FrontWindow.WorkStretchStart;
+        if (stretch == 0) { caredStretch = 0; return; }
+        if (stretch != caredStretch) { caredStretch = stretch; nextCareAt = DateTime.MinValue; }
+        if (now < nextCareAt) return;
+        if (FrontWindow.WorkSeconds < CareAfterSeconds) return;
+        if (FocusWork || behavior.DoNotDisturb || !FreeToTalk || behavior.Showing != null) return;
+        var local = now.ToLocalTime();
+        var pool = careLines.Where(line => line.When.Matches(local, affection.Level) && line.Text != lastCare).ToArray();
+        if (pool.Length == 0) pool = careLines.Where(line => line.When.Matches(local, affection.Level)).ToArray();
+        if (pool.Length == 0) return;
+        var picked = pool[random.Next(pool.Length)];
+        lastCare = picked.Text;
+        nextCareAt = now.AddMinutes(CareEveryMinutes);
+        Places.Log($"桌面感知：缘连着忙了 {(int)(FrontWindow.WorkSeconds / 60)} 分钟，递一句：{picked.Text}");
+        PlayTextIdle(picked.Text);
+    }
+}

@@ -348,6 +348,22 @@ void VerifyLive2DBehavior()
     quiet.Tick(start.AddSeconds(41), false, 40);
     Check(sent.Count > 0, "a small move after the interval");
 
+    // 轻量桌面感知（2026-12-26）：缘在看番、打游戏、开着全屏时，她只做安静的小动作，不嘀咕、不报时、不演小剧场。
+    var hushTexts = new List<string>(); var hushPlays = new List<string>(); var hushMoves = new List<string>();
+    var hush = new Behavior(sent.Add, () => worn, new Random(3))
+    {
+        TextIdleMoods = ["甲", "乙"], TextIdle = hushTexts.Add, SkitIdleMoods = ["戏"], SkitIdle = hushPlays.Add, IdleStarted = hushMoves.Add,
+        ChimeTexts = local => ["报时"], ChimeBlocked = () => false,
+    };
+    hush.Resume(start, 40);
+    hush.DoNotDisturb = true;
+    for (int i = 0; i < 80; i++) hush.Tick(start.AddSeconds(41 + i * 45), false, 40);
+    Check(hushTexts.Count == 0 && hushPlays.Count == 0, "while he watches or games she does not mutter, chime or play a skit");
+    Check(hushMoves.Count > 0 && hushMoves.All(name => name is "思考" or "发呆" or "歪头"), "only quiet little moves while he watches or games");
+    hush.DoNotDisturb = false;
+    for (int i = 0; i < 40; i++) hush.Tick(start.AddSeconds(5000 + i * 45), false, 40);
+    Check(hushTexts.Count + hushPlays.Count > 0, "and talks again once he is back");
+
     // A hand lifted on its own for no reason looked odd (the owner, 2026-11-02): only a move that needs it
     // brings one up. She never does the same thing twice in a row, and late at night she gets sleepy.
     var idle = new Behavior(sent.Add, () => worn, new Random(5));

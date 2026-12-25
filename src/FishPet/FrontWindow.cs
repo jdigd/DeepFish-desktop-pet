@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -14,6 +14,8 @@ internal static class FrontWindow
     private static string app = "", title = "", kind = "none", doing = "";
     private static bool fullscreen;
     private static long sinceApp, sinceTitle;
+    private static long workSince, leftWorkAt; // 连续在电脑前忙（写代码/终端/文档/设计）的起点；离开有 2 分钟宽限
+    private const long WorkGraceMs = 120_000;
     private static Timer? watch;
 
     // 每 5 秒看一眼前台是谁，这样「在这个应用上待了多久」才有个大概。开销只是一次 GetForegroundWindow。
@@ -34,14 +36,59 @@ internal static class FrontWindow
             var read = Read();
             lock (Gate)
             {
-                if (read == null) { app = ""; title = ""; kind = "none"; doing = ""; fullscreen = false; sinceApp = now; sinceTitle = now; return; }
+                if (read == null) { app = ""; title = ""; kind = "none"; doing = ""; fullscreen = false; sinceApp = now; sinceTitle = now; MarkAway(now); return; }
                 var (a, t, k, d, full) = read.Value;
                 if (!string.Equals(a, app, StringComparison.OrdinalIgnoreCase)) { app = a; sinceApp = now; }
                 if (!string.Equals(t, title, StringComparison.Ordinal)) { title = t; sinceTitle = now; }
                 kind = k; doing = d; fullscreen = full;
+                if (k is "code" or "terminal" or "document" or "design")
+                {
+                    if (workSince == 0) workSince = now;
+                    leftWorkAt = 0;
+                }
+                else MarkAway(now);
             }
         }
         catch { }
+    }
+
+    private static void MarkAway(long now)
+    {
+        if (workSince == 0) return;
+        if (leftWorkAt == 0) leftWorkAt = now;
+        if (now - leftWorkAt > WorkGraceMs) { workSince = 0; leftWorkAt = 0; }
+    }
+
+    // 缘正在沉浸（看番、看视频、打游戏、全屏程序）：她该安静趴着，不嘀咕、不演小剧场。
+    internal static bool Immersive
+    {
+        get
+        {
+            lock (Gate)
+            {
+                if (kind is "game" or "video" or "fullscreen") return true;
+                return kind == "browser" && doing.Contains("看视频", StringComparison.Ordinal);
+            }
+        }
+    }
+
+    // 这一回连续忙了多久（秒）：只有此刻前台还是干活的应用才算数；中间切去看两眼别的东西（2 分钟内回来）不断。
+    internal static long WorkSeconds
+    {
+        get
+        {
+            lock (Gate)
+            {
+                if (workSince == 0 || kind is not ("code" or "terminal" or "document" or "design")) return 0;
+                return Math.Max(0, (Environment.TickCount64 - workSince) / 1000);
+            }
+        }
+    }
+
+    // 这一回连续忙的起点（Environment.TickCount64）；0 表示现在不在忙。
+    internal static long WorkStretchStart
+    {
+        get { lock (Gate) return workSince; }
     }
 
     internal static object Describe()
