@@ -90,7 +90,8 @@ internal sealed partial class PetWindow : Window
     private Line? silent;
     private readonly Stopwatch silentClock = new();
     private DateTime? relaxAt;
-    private const double LingerSeconds = 3.5;
+    // 2026-12-26 深夜：情绪余韵——每句话按它的神情决定这张脸多挂一会儿（平常 3.5 秒，越有情绪越久），在 SayLine 里设。
+    private double lingerSeconds = 3.5;
 
     // Her mouth, while the words come out.
     private double mouth;
@@ -1166,6 +1167,7 @@ internal sealed partial class PetWindow : Window
     {
         YieldMutter();
         relaxAt = null;
+        lingerSeconds = VoiceMood.Linger(text);
         panelHold = false; // 她自己开口了：控制台点出来的样子不再强留
         var line = new Line(text, body.Apply, charactersPerSecond, clip?.BubbleSeconds);
         if (line.Plain.Trim().Length == 0) { PlaySilently(text); return; }
@@ -1254,7 +1256,7 @@ internal sealed partial class PetWindow : Window
         }
         if (!body.Posing || silent != null || speech.IsSaying) { relaxAt = null; return; }
         if (coaxHoldPose || panelHold || textIdleActive) { relaxAt = null; return; } // 第三层：保持黑脸盯人；控制台点出来的样子保持到点“恢复”；嘀咕/小剧场/事件演着时由它们自己收尾（以前一句停够 3.5 秒就被这里放松掉，爱心眼刚做出来就没了，本机修 2026-11-06）
-        relaxAt ??= DateTime.UtcNow.AddSeconds(LingerSeconds);
+        relaxAt ??= DateTime.UtcNow.AddSeconds(lingerSeconds);
         if (DateTime.UtcNow < relaxAt || behavior.Showing != null) return;
         body.Relax();
         relaxAt = null;

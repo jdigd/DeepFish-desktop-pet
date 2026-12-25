@@ -400,6 +400,21 @@ internal static class VoiceMood
         if (Has("八字眉") || Has("低头") || Has("嘟嘴")) { speed -= 0.03; energy -= 0.03; }
         return (Math.Clamp(speed, 0.82, 1.15), Math.Clamp(energy, 0.82, 1.12));
     }
+
+    // 情绪余韵（2026-12-26 深夜）：说完以后，这张脸多留一会儿再放松——越是有情绪的神情挂得越久。
+    // 平常 3.5 秒；开心/得意 7 秒，害羞/撒娇 8 秒，委屈/难过 9 秒，生气/心虚 6 秒；没有〔〕或平静的神情就是默认。
+    internal static double Linger(string? text)
+    {
+        var cues = string.Join(" ", Regex.Matches(text ?? "", "〔([^〕]*)〕").Select(match => match.Groups[1].Value));
+        if (cues.Length == 0) return 3.5;
+        bool Has(string word) => cues.Contains(word, StringComparison.Ordinal);
+        double longest = 3.5;
+        if (Has("大笑") || Has("坏笑") || Has("屑屑眼") || Has("得瑟") || Has("笑眼") || Has("眯眼笑") || Has("晃头")) longest = Math.Max(longest, 7.0);
+        if (Has("脸红") || Has("嘟嘴") || Has("瞟一眼") || Has("爱心眼")) longest = Math.Max(longest, 8.0);
+        if (Has("眼泪") || Has("瘪嘴") || Has("八字眉") || Has("叹气")) longest = Math.Max(longest, 9.0);
+        if (Has("黑脸") || Has("皱眉") || Has("鼓腮") || Has("冷汗") || Has("＞＜")) longest = Math.Max(longest, 6.0);
+        return longest;
+    }
 }
 
 internal static class TtsVoice
