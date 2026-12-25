@@ -880,6 +880,12 @@ void VerifyAlarms()
     Check(Alarms.SleepTime("21:45") == null && Alarms.SleepTime("02:15") == null && Alarms.SleepTime("12:00") == null && Alarms.SleepTime("abc") == null, "sleep time stays in 22:00–02:00");
     Check(Alarms.LunchTime("11:00") == "11:00" && Alarms.LunchTime("13:30") == "13:30" && Alarms.LunchTime("10:45") == null && Alarms.LunchTime("13:45") == null, "lunch time stays in 11:00–13:30");
     Check(Alarms.LunchTime("12：00") == "12:00", "full-width colon is read");
+    // 2026-12-26 加：起床 05:00–12:00、睡前小结 20:00–02:00，15 分钟一档；各自到点只响一次、只补 2 分钟内。
+    Check(Alarms.WakeTime("07:30") == "07:30" && Alarms.WakeTime("7:38") == "07:45" && Alarms.WakeTime("04:45") == null && Alarms.WakeTime("12:15") == null, "wake time stays in 05:00-12:00 and snaps to 15 minutes");
+    Check(Alarms.SummaryTime("23:00") == "23:00" && Alarms.SummaryTime("01:30") == "01:30" && Alarms.SummaryTime("02:00") == "02:00" && Alarms.SummaryTime("19:45") == null && Alarms.SummaryTime("02:15") == null, "summary time stays in 20:00-02:00 across midnight");
+    Check(Alarms.DueAt(At(9, 7, 29, 59), At(9, 7, 30, 0), true, "07:30") && !Alarms.DueAt(At(9, 7, 30, 0), At(9, 7, 30, 1), true, "07:30"), "wake rings once at the chosen time");
+    Check(!Alarms.DueAt(At(9, 7, 29, 59), At(9, 7, 30, 0), false, "07:30"), "wake switch off");
+    Check(Alarms.DueAt(At(8, 23, 59, 59), At(9, 0, 0, 0), true, "23:00") == false && Alarms.DueAt(At(9, 0, 59, 59), At(9, 1, 0, 0), true, "01:00"), "summary rings after midnight");
     Check(Alarms.Spoken(0, 30) == "十二点半" && Alarms.Spoken(11, 45) == "十一点四十五" && Alarms.Spoken(13, 0) == "一点" && Alarms.Spoken(22, 15) == "十点十五"
         && Alarms.Spoken(2, 0) == "两点" && Alarms.Spoken(0, 40) == "十二点四十" && Alarms.Spoken(23, 47) == "十一点四十七" && Alarms.Spoken(1, 2) == "一点零二", "times read aloud");
     Check(Alarms.Schedule("bad", "bad").Select(slot => (slot.Hour, slot.Minute)).SequenceEqual(Alarms.Slots.Select(slot => (slot.Hour, slot.Minute))), "unreadable times fall back to the defaults");

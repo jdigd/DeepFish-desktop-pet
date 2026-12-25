@@ -19,6 +19,7 @@ internal sealed partial class PetWindow
         if (utc < alarmNextLook) return;
         alarmNextLook = utc.AddSeconds(1);
         var now = DateTime.Now;
+        DayTick(now); // 2026-12-26：起床、睡前小结也在这里到点
         var due = Alarms.Due(alarmLast, now, settings.CoaxSleep, settings.CoaxLunch, settings.SleepAt, settings.LunchAt);
         alarmLast = now;
         foreach (var slot in due) _ = Ring(slot);

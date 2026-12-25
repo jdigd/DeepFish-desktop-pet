@@ -21,6 +21,10 @@ internal static class Alarms
     internal const int SleepFrom = 22 * 60, SleepSpan = 4 * 60;
     internal const int LunchFrom = 11 * 60, LunchTo = 13 * 60 + 30;
     internal const string DefaultSleepAt = "00:30", DefaultLunchAt = "11:30";
+    // 2026-12-26 加：起床（05:00–12:00）和睡前小结（20:00–02:00），也是 15 分钟一档；各自单独开关。
+    internal const string DefaultWakeAt = "07:30", DefaultSummaryAt = "23:00";
+    private const int WakeFrom = 5 * 60, WakeSpan = 7 * 60;
+    private const int SummaryFrom = 20 * 60, SummarySpan = 6 * 60;
 
     // 第一层之后各层晚几分钟
     private static readonly (int After, string Name, int Stage)[] SleepLayers = [(0, "哄睡1", 1), (10, "哄睡2", 2), (15, "哄睡3", 3), (17, "哄睡4", 4)];
@@ -84,6 +88,32 @@ internal static class Alarms
         return m is >= LunchFrom and <= LunchTo ? Format(m) : null;
     }
 
+    // 起床时间：05:00–12:00，对齐 15 分钟；不在范围里是 null
+    internal static string? WakeTime(string? text) => SnapInSpan(text, WakeFrom, WakeSpan);
+
+    // 睡前小结时间：20:00–02:00（跨午夜），对齐 15 分钟；不在范围里是 null
+    internal static string? SummaryTime(string? text) => SnapInSpan(text, SummaryFrom, SummarySpan);
+
+    private static string? SnapInSpan(string? text, int from, int span)
+    {
+        if (ParseTime(text) is not int m) return null;
+        int offset = (m - from + 1440) % 1440;
+        offset = (int)Math.Round(offset / (double)Step, MidpointRounding.AwayFromZero) * Step;
+        return offset <= span ? Format(from + offset) : null;
+    }
+
+    // 单个时间点（起床、小结）到点了没有：只补到点后 2 分钟内的；now 往回跳不算。
+    internal static bool DueAt(DateTime last, DateTime now, bool enabled, string? at)
+    {
+        if (!enabled || now <= last || ParseTime(at) is not int m) return false;
+        foreach (var day in new[] { now.Date, now.Date.AddDays(-1) })
+        {
+            var time = day.AddHours(m / 60).AddMinutes(m % 60);
+            if (time > last && time <= now && now - time < Grace) return true;
+        }
+        return false;
+    }
+
     // 台词里的 {时间}：00:30 →「十二点半」，11:45 →「十一点四十五」，13:00 →「一点」，22:15 →「十点十五」
     internal static string Spoken(int hour, int minute)
     {
@@ -124,6 +154,7 @@ internal static class Alarms
         ["哄睡3"] = "〔皱眉 鼓腮〕时间到了！／〔竖手指〕现在、立刻、马上去睡觉！",
         ["哄睡4"] = "为什么还没睡？",
         ["午饭"] = "〔前倾 竖手指 微笑〕{时间}啦，该吃午饭咯／〔放下手 眨单眼〕先吃饱，再接着忙",
+        ["起床"] = "〔看过来 微笑〕{时间}啦，该起床咯／〔歪头 笑眼〕再赖床，我就要来掀被子了哦",
+        ["睡前小结"] = "〔看过来 微笑〕今天也辛苦啦／〔慢眨眼〕晚安，明天见",
     };
 }
-

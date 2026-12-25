@@ -1508,6 +1508,13 @@ internal sealed partial class PetWindow : Window
                 return Tools.Text(State());
             case "what_doing":
                 return Tools.Text(FrontWindow.Describe());
+            // 只给本机测试/手动触发用，不进 MCP 工具表：立刻演一次起床或睡前小结。
+            case "wake_now":
+                _ = RingWake(DateTime.Now);
+                return Tools.Text(new { ok = true, at = settings.WakeAt });
+            case "night_summary":
+                _ = RingSummary();
+                return Tools.Text(new { ok = true, at = settings.SummaryAt });
             // 托盘底部的「检查更新」按钮走这里（用户 2026-11-12 要的）：不进 MCP 工具表，只给本机控制台用。
             case "check_update":
                 var checkedNow = await updates.Check();
@@ -1570,6 +1577,12 @@ internal sealed partial class PetWindow : Window
                 }
                 if (args.TryGetProperty("coax_sleep", out var sleep) && sleep.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.CoaxSleep = sleep.GetBoolean();
                 if (args.TryGetProperty("coax_lunch", out var lunch) && lunch.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.CoaxLunch = lunch.GetBoolean();
+                if (args.TryGetProperty("coax_wake", out var wakeOn) && wakeOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.CoaxWake = wakeOn.GetBoolean();
+                if (args.TryGetProperty("coax_summary", out var summaryOn) && summaryOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.CoaxSummary = summaryOn.GetBoolean();
+                if (args.TryGetProperty("wake_at", out var wakeAt) && wakeAt.ValueKind == JsonValueKind.String)
+                    settings.WakeAt = Alarms.WakeTime(wakeAt.GetString()) ?? throw new ArgumentException("wake_at 写成 07:30 这样，只能在 05:00–12:00 之间（15 分钟一档）。");
+                if (args.TryGetProperty("summary_at", out var summaryAt) && summaryAt.ValueKind == JsonValueKind.String)
+                    settings.SummaryAt = Alarms.SummaryTime(summaryAt.GetString()) ?? throw new ArgumentException("summary_at 写成 23:00 这样，只能在 20:00–02:00 之间（15 分钟一档）。");
                 // 两个提醒的时间（2026-11-18）："23:45" 这样，按 15 分钟对齐；不在范围里就报错，让 AI 跟用户说清楚
                 if (args.TryGetProperty("dance_strength", out var strength) && strength.ValueKind == JsonValueKind.String)
                     settings.DanceStrength = Array.IndexOf(Dance.Strengths, strength.GetString()) >= 0 ? strength.GetString()! : throw new ArgumentException("dance_strength 只能是 soft（柔和）、normal（标准）、strong（激烈）。");
@@ -1790,6 +1803,7 @@ internal sealed partial class PetWindow : Window
         hide_on_fullscreen = settings.HideOnFullscreen, hidden_for_fullscreen = hiddenForFullscreen && !standby, hidden = standby, start_hidden = settings.StartHidden, keep_on_screen = settings.KeepOnScreen, follow_mouse = settings.FollowMouse, taskbar_cover = settings.TaskbarCover,
         check_updates = settings.CheckUpdates, music_dance = settings.MusicDance, dance_music_apps = settings.DanceMusicApps, dance_browser = settings.DanceBrowser, dance_strength = settings.DanceStrength, coax_sleep = settings.CoaxSleep, coax_lunch = settings.CoaxLunch, sleep_at = settings.SleepAt, lunch_at = settings.LunchAt, birthday = settings.Birthday,
         update = updates.Latest is { } found ? new { current = found.Current, latest = found.Latest, behind = found.Behind, changes = found.Changes, guide = found.Guide } : null,
+        coax_wake = settings.CoaxWake, wake_at = settings.WakeAt, coax_summary = settings.CoaxSummary, summary_at = settings.SummaryAt, // 2026-12-26：起床、睡前小结
         idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
         foreground = FrontWindow.Describe(), // 轻量桌面感知（本机加，2026-12-26）：前台窗口的进程名、标题、归类
         desk = new { hush = behavior.DoNotDisturb, workSeconds = FrontWindow.WorkSeconds, careAfterSeconds = CareAfterSeconds }, // 桌面感知的回应：现在安不安静、连着忙了多久
