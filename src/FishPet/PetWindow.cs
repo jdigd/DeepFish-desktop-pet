@@ -118,6 +118,7 @@ internal sealed partial class PetWindow : Window
     internal PetWindow(Settings settings, string? model, bool test, string? pipe = null, bool manual = false)
     {
         this.settings = settings; this.model = model; this.test = test;
+        DshModel.TrySync(settings); // 现编嘀咕跟着 DSH 当前默认模型走（2026-12-26）
         TtsVoice.Enabled = settings.VoiceEnabled; TtsVoice.Volume = settings.VoiceVolume; // 整具身体的语音开关/音量（2026-12-26 深夜）
         FrontWindow.Start(); // 轻量桌面感知（2026-12-26）：每 5 秒记一下前台窗口的进程名和标题，不截图
         Condition.Birthday = settings.Birthday; // 生日那天的台词、小剧场（mutter.txt、skits.txt 里的 @生日）

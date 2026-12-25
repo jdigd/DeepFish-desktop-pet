@@ -16,6 +16,7 @@ internal sealed partial class PetWindow
     private long caredStretch;
     private DateTime nextCareAt;
     private string? lastCare;
+    private bool autoWorkGlasses; // 小习惯（2026-12-26 深夜）：缘在写代码/文档前忙够 20 秒，她自己戴上眼镜陪
 
     internal const int CareAfterSeconds = 45 * 60;
     internal const int CareEveryMinutes = 50;
@@ -58,6 +59,14 @@ internal sealed partial class PetWindow
     {
         if (now < nextDeskCheck) return;
         nextDeskCheck = now.AddSeconds(2);
+        // 小习惯：看缘在干活的应用上忙够 20 秒，自己戴上眼镜；他切走（去看别的）就摘下来。不抢用户用 dress 戴的眼镜。
+        var wantGlasses = FrontWindow.WorkSeconds >= 20;
+        if (wantGlasses != autoWorkGlasses)
+        {
+            autoWorkGlasses = wantGlasses;
+            behavior.Activity("陪干活", wantGlasses);
+            Places.Log(wantGlasses ? "小习惯：看你在忙，自己戴上眼镜" : "小习惯：不忙了，摘下眼镜");
+        }
         if (careLines.Count == 0) return;
         var stretch = FrontWindow.WorkStretchStart;
         if (stretch == 0) { caredStretch = 0; return; }
