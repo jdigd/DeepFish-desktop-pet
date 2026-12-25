@@ -25,14 +25,21 @@ internal static class Mutter
         {
             model,
             messages = new object[] { new { role = "user", content = prompt } },
-            max_tokens = 80,
+            // 2026-12-26：改用 DSH 正在用的 deepseek-v4.1-flash-sg（会先想一想再回答），80 个 token 全被思考吃掉、正文是空的；
+            // 放宽到 600（实测思考 25 + 正文 19 左右，约 1 秒），正文照样只要一行「话|动作|道具」。
+            max_tokens = 600,
             temperature = 1.1,
         };
         using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/chat/completions");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         using var response = await http.SendAsync(request);
-        if (!response.IsSuccessStatusCode) return null;
+        if (!response.IsSuccessStatusCode)
+        {
+            var reason = await response.Content.ReadAsStringAsync();
+            Places.Log($"现编嘀咕 HTTP {(int)response.StatusCode}：{(reason.Length > 200 ? reason[..200] : reason)}");
+            return null;
+        }
         var text = await response.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(text);
         var reply = doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();

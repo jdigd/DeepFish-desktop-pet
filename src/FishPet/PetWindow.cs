@@ -729,11 +729,14 @@ internal sealed partial class PetWindow : Window
         if (random.NextDouble() > settings.MutterChance) return; // 随机概率，避免太吵
         if (MutterBlocked) return;
         int token = ++mutterToken;
+        Places.Log($"现编嘀咕：开始（{action}）");
         try
         {
             var said = await Mutter.Ask(Http, settings.LlmBaseUrl, settings.LlmApiKey, settings.LlmModel, action);
             // 等模型回话的这段时间里，她可能已经开口说话了：那就丢掉这句嘀咕。
-            if (said == null || token != mutterToken || MutterBlocked) return;
+            if (said == null) { Places.Log("现编嘀咕：模型没给出可用的一句"); return; }
+            if (token != mutterToken || MutterBlocked) return;
+            Places.Log($"现编嘀咕（{action}）：{said.Text}" + (said.Cue != null ? " | " + said.Cue : "")); // 2026-12-26：用 DSH 同一个模型现编，记一笔方便查
             if (said.Cue != null) { body.Apply(said.Cue); textIdleActive = true; }
             if (said.Props.Length > 0) PutOn(said.Props, 5);
             var clip = await SayWithVoiceAsync(said.Text, token);
@@ -746,7 +749,7 @@ internal sealed partial class PetWindow : Window
             StopMutterVoice();
             if (said.Cue != null) { textIdleActive = false; body.Relax(); }
         }
-        catch { /* 网络或解析失败就静默 */ }
+        catch (Exception error) { Places.Log($"现编嘀咕失败：{error.Message}"); }
     }
 
     // 抽到固定文本：显示文本 + 按文本配的表情动作 + 临时道具。
