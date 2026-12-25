@@ -1184,7 +1184,8 @@ internal sealed partial class PetWindow : Window
             string plain = Body.Strip(text).Trim();
             if (plain.Length > 0)
             {
-                clip = TtsVoice.Begin(plain);
+                var tone = VoiceMood.Of(text);
+                clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy);
             }
         }
         if (token.IsCancellationRequested) { clip?.Cancel(); return Task.CompletedTask; }
@@ -1204,7 +1205,8 @@ internal sealed partial class PetWindow : Window
             string plain = Body.Strip(text).Trim();
             if (plain.Length > 0)
             {
-                clip = TtsVoice.Begin(plain);
+                var tone = VoiceMood.Of(text);
+                clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy);
                 if (clip != null) mutterClip = clip;
             }
         }
@@ -1461,7 +1463,8 @@ internal sealed partial class PetWindow : Window
                 {
                     string spoken = Body.Strip(bubbles[i]).Trim();
                     if (spoken.Length == 0) continue;
-                    clips[i] = TtsVoice.Begin(spoken, previous);
+                    var tone = VoiceMood.Of(bubbles[i]);
+                    clips[i] = TtsVoice.Begin(spoken, previous, tone.Speed, tone.Energy);
                     previous = clips[i];
                 }
                 // A line each, in turn; the call returns once the first has begun, the rest wait their turn whoever asked.

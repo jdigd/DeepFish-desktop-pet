@@ -8,6 +8,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -46,14 +47,19 @@ internal sealed class VoiceClip
     private bool refDirty = true;
     private int finished; // 0 still coming, 1 complete, 2 failed / cancelled
     private readonly double estimate;
+    // 2026-12-26 深夜：嗓子的情绪——同一副嗓子，按这句话的神情动作调一点语速和轻重（VoiceMood.Of）。
+    internal double Speed { get; }
+    internal double Energy { get; }
 
-    internal VoiceClip(string text, double leadEstimate = 1.0)
+    internal VoiceClip(string text, double leadEstimate = 1.0, double speed = 0.95, double energy = 1.0)
     {
         Text = text;
         LeadEstimate = leadEstimate;
+        Speed = Math.Clamp(speed, 0.7, 1.3);
+        Energy = Math.Clamp(energy, 0.75, 1.2);
         // Measured with her voice at speed 0.95: about 0.20 s of audio per character (punctuation included).
         // Only used to pace the bubble until the real end of the clip is known.
-        estimate = Math.Max(.3, text.Length * .20);
+        estimate = Math.Max(.3, text.Length * .20 * (0.95 / Speed));
     }
 
     internal string Text { get; }
@@ -108,7 +114,7 @@ internal sealed class VoiceClip
     private void AddSample(short raw, double gain)
     {
         // 音量在增益之后统一乘（0–1，update_settings 的 voice_volume），已合成/正在播的也立即跟着变。
-        double x = raw * gain * TtsVoice.Volume / 32768.0;
+        double x = raw * gain * TtsVoice.Volume * Energy / 32768.0;
         double size = Math.Abs(x);
         if (size > LimitKnee) size = LimitKnee + LimitHead * Math.Tanh((size - LimitKnee) / LimitHead);
         if (x < 0) size = -size;
@@ -377,6 +383,25 @@ internal sealed class VoiceSpeaker
     }
 }
 
+// 嗓子的情绪（本机加，2026-12-26 深夜）：看这句话的〔〕里写了什么神情动作，给同一副嗓子调一点语速和轻重。
+// 大笑、张嘴、睁大、快眨眼、抓狂这类 → 快一点、响一点；慢眨眼、闭眼、半睁、叹气、眼泪、犯困 → 慢一点、轻一点。
+// 幅度都收着（语速 0.82–1.15、轻重 0.82–1.12），保持她自己的音色，只让语气有起伏。
+internal static class VoiceMood
+{
+    internal static (double Speed, double Energy) Of(string? text)
+    {
+        var cues = string.Join(" ", Regex.Matches(text ?? "", "〔([^〕]*)〕").Select(match => match.Groups[1].Value));
+        if (cues.Length == 0) return (0.95, 1.0);
+        double speed = 0.95, energy = 1.0;
+        bool Has(string word) => cues.Contains(word, StringComparison.Ordinal);
+        if (Has("大笑") || Has("张嘴") || Has("睁大") || Has("快眨眼") || Has("快点头") || Has("快摇头") || Has("吓一跳") || Has("抓狂") || Has("得瑟")) { speed += 0.07; energy += 0.06; }
+        if (Has("晃头") || Has("屑屑眼") || Has("坏笑") || Has("挑眉") || Has("竖手指") || Has("前倾")) { speed += 0.03; energy += 0.03; }
+        if (Has("慢眨眼") || Has("闭眼") || Has("半睁") || Has("犯困") || Has("叹气") || Has("眼泪") || Has("瘪嘴") || Has("慢点头") || Has("慢摇头") || Has("慢晃头")) { speed -= 0.07; energy -= 0.08; }
+        if (Has("八字眉") || Has("低头") || Has("嘟嘴")) { speed -= 0.03; energy -= 0.03; }
+        return (Math.Clamp(speed, 0.82, 1.15), Math.Clamp(energy, 0.82, 1.12));
+    }
+}
+
 internal static class TtsVoice
 {
     // The gateway that already carries her own voice (F:\fish\tools\tts-gateway.mjs).
@@ -401,11 +426,11 @@ internal static class TtsVoice
 
     // Starts synthesis for one bubble right away (or, with 'after', as soon as the previous clip's stream has ended:
     // GPT-SoVITS answers one at a time, and this keeps the bubbles in order while the next one is already cooking).
-    internal static VoiceClip? Begin(string text, VoiceClip? after = null)
+    internal static VoiceClip? Begin(string text, VoiceClip? after = null, double speed = 0.95, double energy = 1.0)
     {
         if (!Enabled || string.IsNullOrWhiteSpace(text) || text.Length > 240) return null;
         bool full = text.Length <= ShortFullMax;
-        var clip = new VoiceClip(text, full ? 1.25 : 1.0);
+        var clip = new VoiceClip(text, full ? 1.25 : 1.0, speed, energy);
         Active[clip] = 0;
         _ = Task.Run(async () =>
         {
@@ -451,7 +476,7 @@ internal static class TtsVoice
         var clock = Stopwatch.StartNew();
         try
         {
-            var payload = JsonSerializer.Serialize(new { input = clip.Text, speed = 0.95 });
+            var payload = JsonSerializer.Serialize(new { input = clip.Text, speed = clip.Speed });
             using var request = new HttpRequestMessage(HttpMethod.Post, FullUrl) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
             using var response = await Http.SendAsync(request, clip.Cancellation).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) throw new IOException("TTS HTTP " + (int)response.StatusCode);
@@ -490,7 +515,7 @@ internal static class TtsVoice
         double firstAt = 0;
         try
         {
-            var payload = JsonSerializer.Serialize(new { input = clip.Text, speed = 0.95 });
+            var payload = JsonSerializer.Serialize(new { input = clip.Text, speed = clip.Speed });
             using var request = new HttpRequestMessage(HttpMethod.Post, StreamUrl) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, clip.Cancellation).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) throw new IOException("TTS HTTP " + (int)response.StatusCode);
