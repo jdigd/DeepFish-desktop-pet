@@ -43,7 +43,7 @@ internal sealed partial class PetWindow
                 _ = InTurn(async () =>
                 {
                     if (exiting) return;
-                    SayLine(text);
+                    await SayLineVoicedAsync(text);
                     // 这一段要戴的临时道具（比如第六段的黑框眼镜）：下一段一开口就被摘掉
                     if (prop is { Length: > 0 }) PutOn([prop], Math.Max(seconds, 6) + 4);
                     var plain = Welcome.Plain(text);

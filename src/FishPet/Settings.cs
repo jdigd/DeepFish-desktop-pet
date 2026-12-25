@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -61,6 +61,9 @@ internal sealed class Settings
     public string LlmBaseUrl { get; set; } = "https://api.deepseek.com";
     public string LlmModel { get; set; } = "deepseek-chat";
     public double MutterChance { get; set; } = 0.5;
+    // 语音（2026-12-26 深夜）：整具身体的台词都用本机同一副嗓子念。总开关关掉就全部只出气泡；音量 0–1。
+    public bool VoiceEnabled { get; set; } = true;
+    public double VoiceVolume { get; set; } = 1.0;
     // 第一次真正出场的欢迎说过没有（Welcome.cs、welcome.txt）。默认 true：已经有 settings.json 的老用户不补说；
     // 只有全新安装（没有 settings.json）才在 Load 里设成 false。
     public bool Welcomed { get; set; } = true;
@@ -110,6 +113,7 @@ internal sealed class Settings
         LunchAt = Alarms.LunchTime(LunchAt) ?? Alarms.DefaultLunchAt;
         Birthday = Condition.NormalBirthday(Birthday) ?? "";
         MutterChance = Math.Clamp(double.IsFinite(MutterChance) ? MutterChance : 0.5, 0, 1);
+        VoiceVolume = Math.Clamp(double.IsFinite(VoiceVolume) ? VoiceVolume : 1.0, 0, 1);
         return this;
     }
 

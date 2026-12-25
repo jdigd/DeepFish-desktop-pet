@@ -74,6 +74,11 @@ internal sealed class Behavior
         ["悬停尾"] = new(["流冷汗"], [("ParamEyeBallX", .7), ("ParamEyeBallY", -.3), ("ParamMouthForm", -.4), ("FaceAngleX", -10), ("BrowInnerUp", .4)], 2.6, [("ViewSquash", "0:0 .08:.03 .4:.01 2.2:.01 2.6:0"), ("FaceAngleY", "0:0 .1:-5 .5:0 2.6:0")], Pushed: true),
         ["悬停身"] = new([], [("FaceAngleZ", 9), ("ParamEyeBallY", .3), ("BrowInnerUp", .3)], 2.6, [("FaceAngleX", "0:0 .5:3 1.1:-2 1.8:2 2.6:0")], Pushed: true),
         ["玩狗尾草"] = new([], [("ParamEyeBallX", -.7), ("ParamEyeBallY", -.3), ("EyeOpen", .75), ("EyeSmile", 1), ("ParamMouthForm", 1)], 5.4, [("FaceAngleX", "0:0 .5:0 1.2:-10 4.7:-10 5.4:0"), ("FaceAngleZ", "0:0 .5:0 1.2:8 1.9:3 2.6:9 3.3:3 4:9 4.7:6 5.4:0"), ("FaceAngleY", "0:0 .5:0 1.2:-5 4.7:-5 5.4:0")], ("狗尾草切换出来", "狗尾草切回默认手")),
+        // 2026-12-26：给唱歌用的几种神情（溟汐自己的唱法，不是待机哼歌那一个姿势焊死）。嘴型由真实音频包络另外驱动，这里只管眼睛、眉、头和身子。
+        ["唱歌·害羞"] = new(["脸红"], [("EyeSmile", .68), ("EyeOpen", .22), ("ParamMouthForm", .85), ("BrowInnerUp", .3), ("ParamEyeBallX", -.22), ("ParamEyeBallY", -.12)], 3.4, [("FaceAngleZ", "0:0 .6:-6 1.5:5 2.3:-5 3.1:2 3.4:0"), ("FaceAngleY", "0:0 .6:-3 1.8:2 2.8:-1 3.4:0"), ("ViewSquash", "0:0 .7:.016 3.35:.012 3.4:0")], ("默认手切举手", "举手切默认手")),
+        ["唱歌·看你"] = new([], [("EyeSmile", .72), ("EyeOpen", .32), ("ParamMouthForm", 1), ("BrowInnerUp", .25)], 3.4, [("FaceAngleZ", "0:0 .5:7 1.3:-5 2.1:6 3.0:-3 3.4:0"), ("FaceAngleY", "0:0 .6:4 1.5:-2 2.4:3 3.4:0"), ("ViewSquash", "0:0 .6:.012 1.5:.008 3.4:0")], ("默认手切举手", "举手切默认手")),
+        ["唱歌·陶醉"] = new([], [("EyeSmile", 1), ("EyeOpen", 0), ("ParamMouthForm", 1), ("BrowInnerUp", .35)], 3.4, [("FaceAngleZ", "0:0 .7:10 1.4:-10 2.2:9 3.1:-5 3.4:0"), ("FaceAngleX", "0:0 .6:3 1.4:-3 2.2:3 3.2:0"), ("LeanInput", "0:0 .8:2 1.6:-1 2.4:2 3.3:0"), ("ViewSquash", "0:0 .8:.014 1.6:-.008 2.4:.012 3.3:0")], ("默认手切举手", "举手切默认手")),
+        ["唱歌·俏皮"] = new([], [("EyeSmile", .6), ("REyeSquint", .75), ("LEyeSquint", .15), ("ParamMouthForm", 1), ("MouthX", .25), ("BrowInnerUp", .3)], 3.4, [("FaceAngleZ", "0:0 .5:9 1.2:-7 2.0:8 2.8:-4 3.4:0"), ("FaceAngleY", "0:0 .5:3 1.4:-2 2.4:3 3.4:0")], ("竖手指切出来动画", "竖手指切回默认")),
     };
     // What she does by herself when left alone. A hand only comes up as part of one of these: a gesture on
     // its own for no reason looked odd (the owner, 2026-11-02). Late at night she gets sleepy.
@@ -142,8 +147,11 @@ internal sealed class Behavior
     // face changes at once, but a second movement on top of the first would throw her about.
     internal void Show(string name, DateTime now, int side = 1, bool force = false)
     {
-        EndMood();
         var next = Moods[name];
+        // 2026-12-26：唱歌的连续两个姿势用同一个手势（“害羞”→“看你”→“陶醉”都把手放在胸口）时不放下重举，手一直稳稳按着。
+        // 只对「唱歌·」这一组生效，别的姿势仍按原来的方式先放下再举，不改变既有行为。
+        bool keepGesture = Showing?.StartsWith("唱歌·") == true && name.StartsWith("唱歌·") && moodGesture is { } oldHand && next.Gesture is { } sameHand && oldHand.On == sameHand.On && oldHand.Off == sameHand.Off && HandBusy?.Invoke() != true;
+        EndMood(keepGesture);
         foreach (var expression in next.Expressions) send($"exp {expression} 1");
         foreach (var (id, value) in next.Parameters)
             send(FormattableString.Invariant($"set {id} {(next.Pushed && side < 0 && Sided.Contains(id) ? 0 - value : value)}"));
@@ -152,7 +160,7 @@ internal sealed class Behavior
         // Only what turns with the side flips: squashing, leaning, nodding and her eyelids stay as they are.
         foreach (var (id, keys) in next.Motion) send($"anim {id} {(next.Pushed && side < 0 && Sided.Contains(id) ? Mirrored(keys) : keys)}");
         motionUntil = now.AddSeconds(next.Motion.Max(track => Seconds(track.Keys)) * .6);
-        if (next.Gesture is { } hand && HandBusy?.Invoke() != true) { moodGesture = hand; send($"motion {hand.On}"); }
+        if (next.Gesture is { } hand && !keepGesture && HandBusy?.Invoke() != true) { moodGesture = hand; send($"motion {hand.On}"); }
     }
 
     // What turns with the side she was touched on, held as well as moved.
@@ -165,14 +173,14 @@ internal sealed class Behavior
         return FormattableString.Invariant($"{parts[0]}:{0 - double.Parse(parts[1], CultureInfo.InvariantCulture)}");
     }));
 
-    private void EndMood()
+    private void EndMood(bool keepGesture = false)
     {
         if (mood == null) return;
         var keep = worn();
         // What she wears by the owner's choice stays on when a mood that also used it ends.
         foreach (var expression in mood.Expressions) if (!keep.Contains(expression)) send($"exp {expression} 0");
         foreach (var (id, _) in mood.Parameters) send($"clear {id}");
-        if (moodGesture is { } hand) { send($"motion {hand.Off}"); moodGesture = null; }
+        if (moodGesture is { } hand && !keepGesture) { send($"motion {hand.Off}"); moodGesture = null; }
         mood = null; Showing = null;
         Ended?.Invoke();
     }

@@ -324,7 +324,14 @@ public static class WhaleEar
 }
 '@
 
-Add-Type -TypeDefinition $cs -ReferencedAssemblies @($dll, 'System.dll') -Language CSharp
+# 2026-12-26: compiled once into WhaleEar.dll because Add-Type can fail with "client lacks required privilege"
+# when the pet is started from an Agent session. Keep the Add-Type path as a fallback.
+$built = Join-Path $PSScriptRoot 'WhaleEar.dll'
+if (Test-Path -LiteralPath $built) {
+    [System.Reflection.Assembly]::LoadFile($built) | Out-Null
+} else {
+    Add-Type -TypeDefinition $cs -ReferencedAssemblies @($dll, 'System.dll') -Language CSharp
+}
 
 [WhaleEar]::Run($IntervalMs, $ParentPid)
 

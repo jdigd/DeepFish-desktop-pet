@@ -94,6 +94,8 @@ internal sealed partial class PetWindow : Window
 
     // Her mouth, while the words come out.
     private double mouth;
+    private readonly VoiceSpeaker voice = new(); // 2026-12-26: own Chinese TTS voice + lip envelope for say
+    private VoiceClip? mutterClip; // 2026-12-26 深夜：嘀咕/小剧场/触碰/事件那一类小台词正在用的语音
 
     // Every line she says is filmed, for looking back at afterwards; kept half an hour.
     private sealed record Photo(DateTime At, string Said, string Picture);
@@ -115,6 +117,7 @@ internal sealed partial class PetWindow : Window
     internal PetWindow(Settings settings, string? model, bool test, string? pipe = null, bool manual = false)
     {
         this.settings = settings; this.model = model; this.test = test;
+        TtsVoice.Enabled = settings.VoiceEnabled; TtsVoice.Volume = settings.VoiceVolume; // 整具身体的语音开关/音量（2026-12-26 深夜）
         Condition.Birthday = settings.Birthday; // 生日那天的台词、小剧场（mutter.txt、skits.txt 里的 @生日）
         manualStart = manual;
         standby = settings.StartHidden && !test && !manual; // 手动叫出来的（桌面图标）不管「启动时先收起」，直接露面
@@ -285,7 +288,7 @@ internal sealed partial class PetWindow : Window
         {
             await Task.Delay(3500);
             if (exiting || standby || (server?.Connections ?? 0) > 0) return;
-            _ = InTurn(() => { if (!exiting && (server?.Connections ?? 0) == 0) SayLine("〔歪一下头:右 微笑〕现在还没连上 Agent 哦~"); return Task.CompletedTask; }, CancellationToken.None);
+            _ = InTurn(async () => { if (!exiting && (server?.Connections ?? 0) == 0) await SayLineVoicedAsync("〔歪一下头:右 微笑〕现在还没连上 Agent 哦~"); }, CancellationToken.None);
         }
         catch (Exception error) { Places.Log("没连上 Agent 的提示出错：" + error.Message); }
     }
@@ -464,7 +467,7 @@ internal sealed partial class PetWindow : Window
         await Task.Delay(350); // 睁眼后停顿一下
         body.Apply("大前倾"); // 身子猛地向前倾
         await Task.Delay(1000);
-        SayLine(coaxStage4Text ?? "为 什 么 还 没 睡 ？", 2); // 每字 0.5 秒
+        await SayLineVoicedAsync(coaxStage4Text ?? "为 什 么 还 没 睡 ？", 2); // 每字 0.5 秒；有语音时按语音长度对齐
     }
 
     // 归位（用户 2026-11-13 改）：先快速鞠躬淡出退场，趁看不见恢复原来的体型、大小、视线跟随，
@@ -534,6 +537,7 @@ internal sealed partial class PetWindow : Window
         hiding = false; standby = true;
         nextFullscreenLook = default;
         mutterSpeech.Stop();
+        StopMutterVoice();
         StopMusic(); // 收进待命就别再听了，省一个常驻的采集进程
     }
 
@@ -730,10 +734,14 @@ internal sealed partial class PetWindow : Window
             if (said == null || token != mutterToken || MutterBlocked) return;
             if (said.Cue != null) { body.Apply(said.Cue); textIdleActive = true; }
             if (said.Props.Length > 0) PutOn(said.Props, 5);
-            mutterSpeech.Say(new Line(said.Text, body.Apply));
+            var clip = await SayWithVoiceAsync(said.Text, token);
+            if (token != mutterToken || exiting) return;
             await Task.Delay(4000);
             if (token != mutterToken) return;
+            await WaitVoiceEndAsync(clip, token);
+            if (token != mutterToken) return;
             mutterSpeech.Stop();
+            StopMutterVoice();
             if (said.Cue != null) { textIdleActive = false; body.Relax(); }
         }
         catch { /* 网络或解析失败就静默 */ }
@@ -748,11 +756,15 @@ internal sealed partial class PetWindow : Window
         textIdleActive = true;
         if (textCues.TryGetValue(text, out var cue)) body.Apply(cue);
         if (textProps.TryGetValue(text, out var props)) PutOn(props, 6);
-        mutterSpeech.Say(new Line(text, body.Apply));
+        var clip = await SayWithVoiceAsync(text, token);
+        if (token != mutterToken || exiting) return;
         await Task.Delay(TimeSpan.FromSeconds(Math.Max(5, text.Length * 0.12 + 1)));
         if (token != mutterToken) return; // 中途被说话打断了，收尾已经做过
+        await WaitVoiceEndAsync(clip, token);
+        if (token != mutterToken) return;
         textIdleActive = false;
         mutterSpeech.Stop();
+        StopMutterVoice();
         TakeOffProps();
         body.Relax();
     }
@@ -771,13 +783,22 @@ internal sealed partial class PetWindow : Window
             if (step.Cue != null) body.Apply(step.Cue);
             // 台词里用全角「｜」隔开几句，每次随机演其中一句（2026-11-06）。
             var said = step.Text.Contains('｜') ? step.Text.Split('｜')[random.Next(step.Text.Split('｜').Length)].Trim() : step.Text;
-            if (said.Length > 0) mutterSpeech.Say(new Line(said, body.Apply)); else mutterSpeech.Stop();
+            VoiceClip? clip = null;
+            if (said.Length > 0)
+            {
+                clip = await SayWithVoiceAsync(said, token);
+                if (token != mutterToken || exiting) return;
+            }
+            else { mutterSpeech.Stop(); StopMutterVoice(); }
             await Task.Delay(TimeSpan.FromSeconds(Math.Max(step.Seconds, said.Length * 0.12 + 0.3)));
             if (token != mutterToken || exiting) return; // 被说话打断了，收尾已经做过
+            await WaitVoiceEndAsync(clip, token); // 语音比这一步的动画长，就等它念完再接下一句
+            if (token != mutterToken || exiting) return;
         }
         textIdleActive = false;
         skitToken = 0;
         mutterSpeech.Stop();
+        StopMutterVoice();
         TakeOffProps();
         body.Relax();
     }
@@ -795,6 +816,7 @@ internal sealed partial class PetWindow : Window
         mutterToken++;
         mutterQuietUntil = DateTime.UtcNow.AddSeconds(10);
         mutterSpeech.Stop();
+        StopMutterVoice();
         TakeOffProps();
         foreach (var overlay in poseOverlays) body.Apply("-" + overlay); // 组合神情被打断：临时加的脸上表情也收回
         poseOverlays.Clear();
@@ -869,6 +891,7 @@ internal sealed partial class PetWindow : Window
         if (agents == 0 && agentsBefore > 0) behavior.ClearActivities();
         agentsBefore = agents;
         UpdateBody();
+        TickSinging();
         MusicTick(); // 有音乐就把跳舞带起来（PetWindow.Dance.cs）
         HoverTick();
         BondTick();
@@ -886,7 +909,7 @@ internal sealed partial class PetWindow : Window
         // Nothing of her own while she says something or still holds the look she said it with.
         if (speech.IsSaying || silent != null) mutterQuietUntil = DateTime.UtcNow.AddSeconds(10); // 说完后嘀咕再等 10 秒
         if (tempProps.Count > 0 && DateTime.UtcNow >= propsUntil) TakeOffProps(); // 临时道具到点自动摘
-        behavior.Tick(DateTime.UtcNow, speech.IsSaying || silent != null || body.Posing || textIdleActive, settings.IdleSeconds); // 嘀咕/小剧场/事件演着的时候，待机抽签和小动作也别插进来（本机修，2026-11-06）
+        behavior.Tick(DateTime.UtcNow, speech.IsSaying || silent != null || body.Posing || textIdleActive || Singing, settings.IdleSeconds); // 嘀咕/小剧场/事件演着的时候，待机抽签和小动作也别插进来（本机修，2026-11-06）
         GetCursorPos(out var cursor);
         if (cursor.X != lastCursor.X || cursor.Y != lastCursor.Y)
         {
@@ -1053,11 +1076,15 @@ internal sealed partial class PetWindow : Window
             said = lines[^1].Text;
             foreach (var line in lines) { pick -= 1 + 2 * line.Level; if (pick < 0) { said = line.Text; break; } }
         }
-        mutterSpeech.Say(new Line(said, body.Apply));
+        var clip = await SayWithVoiceAsync(said, token);
+        if (token != mutterToken || exiting) return;
         var wait = Math.Clamp(said.Length * 250 + 1200, 2500, 6000) / 1000.0;
         await Task.Delay(TimeSpan.FromSeconds(wait));
         if (token != mutterToken || speech.IsSaying) return;
+        await WaitVoiceEndAsync(clip, token);
+        if (token != mutterToken || speech.IsSaying) return;
         mutterSpeech.Stop();
+        StopMutterVoice();
     }
 
     // 摸头彩蛋五句的抽签袋：五句一轮，每句各出一次；新一轮尽量避免第一句和上一轮最后一句相同。
@@ -1116,7 +1143,8 @@ internal sealed partial class PetWindow : Window
     private async Task WaitForLine(CancellationToken token)
     {
         var waited = Stopwatch.StartNew();
-        while ((silent != null || speech.IsSaying) && waited.Elapsed.TotalSeconds < 20 + speech.Spoken) await Task.Delay(50, token);
+        // 流式语音下气泡的时长只是估计，上一句的声音真正播完（voice.Speaking 落回 false）才轮到下一句，免得尾音被切。
+        while ((silent != null || speech.IsSaying || voice.Speaking) && waited.Elapsed.TotalSeconds < 20 + speech.Spoken) await Task.Delay(50, token);
     }
 
     // In the order they came, each once the one before has been acted out.
@@ -1129,15 +1157,74 @@ internal sealed partial class PetWindow : Window
         finally { turn.SetResult(); }
     }
 
-    private void SayLine(string text, double charactersPerSecond = Line.CharactersPerSecond)
+    private void SayLine(string text, double charactersPerSecond = Line.CharactersPerSecond, VoiceClip? clip = null)
     {
         YieldMutter();
         relaxAt = null;
         panelHold = false; // 她自己开口了：控制台点出来的样子不再强留
-        var line = new Line(text, body.Apply, charactersPerSecond);
+        var line = new Line(text, body.Apply, charactersPerSecond, clip?.BubbleSeconds);
         if (line.Plain.Trim().Length == 0) { PlaySilently(text); return; }
         StartFilming(line.Plain);
         speech.Say(line);
+        if (clip != null) voice.Play(clip);
+    }
+
+    // 2026-12-26 深夜：整具身体都会说话。
+    // 主气泡（欢迎、闹钟、哄睡、还没连上 Agent 的提示）没有预先合成好的 clip 时，现开一条流式语音，等第一块到了再开口。
+    private Task SayLineVoicedAsync(string text, double charactersPerSecond = Line.CharactersPerSecond, CancellationToken token = default)
+    {
+        VoiceClip? clip = null;
+        if (TtsVoice.Enabled)
+        {
+            string plain = Body.Strip(text).Trim();
+            if (plain.Length > 0)
+            {
+                clip = TtsVoice.Begin(plain);
+            }
+        }
+        if (token.IsCancellationRequested) { clip?.Cancel(); return Task.CompletedTask; }
+        SayLine(text, charactersPerSecond, clip);
+        return Task.CompletedTask;
+    }
+
+    // 小气泡（嘀咕、小剧场、触碰台词、干活事件、番茄钟）的语音：和主气泡共用同一副嗓子、同一个播放器。
+    // 2026-12-26 03:4x：气泡先出字，不再等语音第一块（缘说文字延迟大）；语音在后台合成，到了就播，气泡按预计留白+时长放慢一点对齐。
+    // token 是 mutterToken 的快照：被正式说话/新台词打断了，语音由 StopMutterVoice 停掉。
+    private Task<VoiceClip?> SayWithVoiceAsync(string text, int token)
+    {
+        StopMutterVoice(); // 新的小台词替换旧的：旧声音先停
+        VoiceClip? clip = null;
+        if (TtsVoice.Enabled && token == mutterToken && !exiting)
+        {
+            string plain = Body.Strip(text).Trim();
+            if (plain.Length > 0)
+            {
+                clip = TtsVoice.Begin(plain);
+                if (clip != null) mutterClip = clip;
+            }
+        }
+        if (token != mutterToken || exiting) { clip?.Cancel(); return Task.FromResult<VoiceClip?>(null); }
+        mutterSpeech.Say(new Line(text, body.Apply, Line.CharactersPerSecond, clip?.BubbleSeconds));
+        if (clip != null) voice.Play(clip);
+        return Task.FromResult(clip);
+    }
+
+    // 等这一句的语音真正播完（被新台词打断/退出就立刻返回；最多等 90 秒，不让坏掉的流卡住状态）。
+    private async Task WaitVoiceEndAsync(VoiceClip? clip, int token)
+    {
+        if (clip == null) return;
+        var waited = Stopwatch.StartNew();
+        while (token == mutterToken && !exiting && voice.IsPlaying(clip) && waited.Elapsed.TotalSeconds < 90)
+            await Task.Delay(50);
+    }
+
+    // 停掉小气泡的语音（只停属于小气泡的那一条；正式说话的声音不受影响）。
+    private void StopMutterVoice()
+    {
+        var clip = Interlocked.Exchange(ref mutterClip, null);
+        if (clip == null) return;
+        clip.Cancel();
+        if (voice.IsPlaying(clip)) voice.Stop();
     }
 
     // film: false for what she tries in the mirror, which she sees there already.
@@ -1169,7 +1256,25 @@ internal sealed partial class PetWindow : Window
     // 她的嘴跟着字动（没有录音了，只看在不在说话）。
     private void UpdateMouth(Player current)
     {
-        double level = speech.IsTalking || mutterSpeech.IsTalking ? .2 + .35 * Math.Abs(Math.Sin(Environment.TickCount64 / 70.0)) : 0;
+        double level = 0;
+        double voiced = voice.LipNow();
+        if (voiced >= 0) level = voiced; // 自己的语音在响：嘴型跟着合成出来的 WAV 实际音量走
+        else
+        {
+            level = speech.IsTalking || mutterSpeech.IsTalking ? .2 + .35 * Math.Abs(Math.Sin(Environment.TickCount64 / 70.0)) : 0;
+        }
+        if (voiced < 0 && level == 0 && Singing)
+        {
+            // 唱歌（2026-12-26 晚）：优先用唱歌插件那首歌自己的口型轨（song.json 的 mouth，25 Hz，按隔离出来的人声算），
+            // 按播放器时间取当前帧并插值；没有口型轨时才退回耳朵的实时混音包络（非人声也会带动嘴）。
+            double tracked = TrackedMouth();
+            if (tracked >= 0) level = Math.Clamp(tracked, 0, 1) * .78;
+            else if (music is { } ears)
+            {
+                var snap = ears.Read();
+                if (snap.Playing) level = snap.Lip;
+            }
+        }
         if (level == mouth) return;
         mouth = level;
         current.Send(FormattableString.Invariant($"mouth {level:0.00}"));
@@ -1340,10 +1445,27 @@ internal sealed partial class PetWindow : Window
                 YieldMutter(); // 说话优先：收起正在显示的嘀咕，等待排队的这段时间里也不再嘀咕
                 var text = Tools.RequiredText(args, "text");
                 var bubbles = Line.Split(text);
+                voice.Stop(); // a new reply replaces whatever voice was still playing
+                TtsVoice.StopAll();
+                // 语音（2026-12-26 03:4x）：气泡先出字，不再等语音——语音在后台开合成，到了就播；短句走整句高质量，长句走流式快档。
+                // 后一个气泡排在前一个的语音结束后再合成。气泡按预计留白+时长放慢一点，尽量和声音对齐。
+                // 合成失败 / 网关不在：clips 对应项为 null，照旧只出字，不耽误说话。
+                var clips = new VoiceClip?[bubbles.Count];
+                VoiceClip? previous = null;
+                for (int i = 0; i < bubbles.Count; i++)
+                {
+                    string spoken = Body.Strip(bubbles[i]).Trim();
+                    if (spoken.Length == 0) continue;
+                    clips[i] = TtsVoice.Begin(spoken, previous);
+                    previous = clips[i];
+                }
                 // A line each, in turn; the call returns once the first has begun, the rest wait their turn whoever asked.
-                await InTurn(() => { SayLine(bubbles[0]); return Task.CompletedTask; }, token);
-                foreach (var next in bubbles.Skip(1))
-                    _ = InTurn(() => { if (!exiting) SayLine(next); return Task.CompletedTask; }, CancellationToken.None);
+                await InTurn(() => { SayLine(bubbles[0], Line.CharactersPerSecond, clips[0]); return Task.CompletedTask; }, token);
+                for (int i = 1; i < bubbles.Count; i++)
+                {
+                    int at = i;
+                    _ = InTurn(() => { if (!exiting) SayLine(bubbles[at], Line.CharactersPerSecond, clips[at]); return Task.CompletedTask; }, CancellationToken.None);
+                }
                 var note = Heard(bubbles);
                 // 兜底切过斜杠就说一声：不然模型下次照样写、永远不知道（本机加，2026-11-14）
                 if (Line.HasSlashBreak(text)) note += "这句里的“／”或“ / ”我按换行分成了几个气泡；下次一句一行，直接换行，别写斜杠。";
@@ -1414,6 +1536,18 @@ internal sealed partial class PetWindow : Window
                 }
                 if (args.TryGetProperty("check_updates", out var check) && check.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.CheckUpdates = check.GetBoolean();
                 if (args.TryGetProperty("follow_mouse", out var follow) && follow.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.FollowMouse = follow.GetBoolean();
+                // 整具身体的语音（2026-12-26 深夜）：总开关关掉就全部只出气泡（正在播的也立刻停）；音量 0–1 立即生效。
+                if (args.TryGetProperty("voice_enabled", out var voiceOn) && voiceOn.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    settings.VoiceEnabled = voiceOn.GetBoolean();
+                    TtsVoice.Enabled = settings.VoiceEnabled;
+                    if (!settings.VoiceEnabled) { StopMutterVoice(); voice.Stop(); TtsVoice.StopAll(); }
+                }
+                if (args.TryGetProperty("voice_volume", out var volume) && volume.TryGetDouble(out var level))
+                {
+                    settings.VoiceVolume = Math.Clamp(double.IsFinite(level) ? level : 1.0, 0, 1);
+                    TtsVoice.Volume = settings.VoiceVolume;
+                }
                 if (args.TryGetProperty("start_hidden", out var startHidden) && startHidden.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.StartHidden = startHidden.GetBoolean();
                 if (args.TryGetProperty("keep_on_screen", out var keepOn) && keepOn.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -1467,6 +1601,8 @@ internal sealed partial class PetWindow : Window
                 return Tools.Text(State());
             case "coax":
                 return Coax(args);
+            case "sing":
+                return Tools.Text(SingCommand(args));
             case "recent_events":
                 long after = args.TryGetProperty("after", out var since) && since.TryGetInt64(out var mark) ? mark : 0;
                 return Tools.Text(happenings.Where(item => item.Sequence > after)
@@ -1544,11 +1680,15 @@ internal sealed partial class PetWindow : Window
         int token = ++mutterToken;
         textIdleActive = true;
         if (line.Cue != null) body.Apply(line.Cue);
-        if (line.Text.Length > 0) mutterSpeech.Say(new Line(line.Text, body.Apply));
+        var clip = line.Text.Length > 0 ? await SayWithVoiceAsync(line.Text, token) : null;
+        if (token != mutterToken || exiting) return;
         await Task.Delay(TimeSpan.FromSeconds(Math.Max(line.Seconds, line.Text.Length * 0.12 + 0.4)));
         if (token != mutterToken || exiting) return; // 中途被说话打断了，收尾已经做过
+        await WaitVoiceEndAsync(clip, token);
+        if (token != mutterToken || exiting) return;
         textIdleActive = false;
         mutterSpeech.Stop();
+        StopMutterVoice();
         body.Relax();
     }
 
@@ -1643,7 +1783,7 @@ internal sealed partial class PetWindow : Window
         hide_on_fullscreen = settings.HideOnFullscreen, hidden_for_fullscreen = hiddenForFullscreen && !standby, hidden = standby, start_hidden = settings.StartHidden, keep_on_screen = settings.KeepOnScreen, follow_mouse = settings.FollowMouse, taskbar_cover = settings.TaskbarCover,
         check_updates = settings.CheckUpdates, music_dance = settings.MusicDance, dance_music_apps = settings.DanceMusicApps, dance_browser = settings.DanceBrowser, dance_strength = settings.DanceStrength, coax_sleep = settings.CoaxSleep, coax_lunch = settings.CoaxLunch, sleep_at = settings.SleepAt, lunch_at = settings.LunchAt, birthday = settings.Birthday,
         update = updates.Latest is { } found ? new { current = found.Current, latest = found.Latest, behind = found.Behind, changes = found.Changes, guide = found.Guide } : null,
-        idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, reaction = behavior.Showing, trouble,
+        idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
         affection = AffectionState(), focus = FocusState(), memory = MemoryState(), // 亲密度、番茄钟、记忆条数（本机加，2026-11-08）

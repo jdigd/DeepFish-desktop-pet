@@ -25,9 +25,10 @@ internal sealed class Music : IDisposable
     private const double ConfirmAfter = 1.1;
     private static readonly TimeSpan LineTimeout = TimeSpan.FromSeconds(6);
 
-    internal readonly record struct Snapshot(bool Playing, double Level, double Bass);
+    // Lip: 0..~0.8 mouth opening that follows the live mid-band energy of what is playing (singing lip-sync, 2026-12-26).
+    internal readonly record struct Snapshot(bool Playing, double Level, double Bass, double Lip = 0);
 
-    private static readonly Snapshot Rest = new(false, 0, 0);
+    private static readonly Snapshot Rest = new(false, 0, 0, 0);
 
     private readonly object gate = new();
     private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -41,6 +42,7 @@ internal sealed class Music : IDisposable
     private readonly BeatTracker beats = new();
     private double lastOnsetBase;
     private double rms, bass, fluxAverage = .012, soundFor, level, bassSmooth, warmup;
+    private double lip, lipRaw; // live lip opening target (from vocal-range bands) and its smoothed value
     private readonly Dictionary<string, double> apps = new(StringComparer.OrdinalIgnoreCase); // 在出声的应用 → 电平
     private DateTime lastLineAt = DateTime.MinValue, lastStartAt = DateTime.MinValue, lastSoundAt = DateTime.MinValue;
     private TimeSpan lastRead;
@@ -243,6 +245,30 @@ internal sealed class Music : IDisposable
         // 只看最低两段（大约 0~3kHz）：鼓、贝斯、军鼓的身子在这里；踩镲、镲片在高频，
         // 把它们算进来会让人误以为拍子在加倍（70 BPM 的歌听成 140）。
         // 节拍追踪多看一段（最低三段）：拿一段真实录音比过，起音对比最清楚（本机，2026-11-12）。
+        // Lip-sync envelope (2026-12-26): weighted energy of the mid bands where the singing voice sits,
+        // taken from the same 50 ms loopback frames. It is the real audio level, not a made-up syllable clock.
+        double vocal = 0;
+        if (root.TryGetProperty("bands", out var lipBands) && lipBands.ValueKind == JsonValueKind.Array)
+        {
+            int bi = 0;
+            foreach (var bv in lipBands.EnumerateArray())
+            {
+                if (bv.ValueKind == JsonValueKind.Number)
+                {
+                    double x = bv.GetDouble();
+                    if (bi == 0) vocal += .15 * x;
+                    else if (bi == 1) vocal += .25 * x;
+                    else if (bi == 2) vocal += 1.2 * x;
+                    else if (bi == 3) vocal += 1.5 * x;
+                    else if (bi == 4) vocal += 1.4 * x;
+                    else if (bi == 5) vocal += .5 * x;
+                }
+                bi++;
+                if (bi > 5) break;
+            }
+        }
+        lipRaw = Math.Clamp((vocal - .045) * 2.35, 0, .8);
+
         if (root.TryGetProperty("bands", out var bands) && bands.ValueKind == JsonValueKind.Array)
             foreach (var band in bands.EnumerateArray())
             {
@@ -327,7 +353,10 @@ internal sealed class Music : IDisposable
             level += (Signal(rms) - level) * (1 - Math.Exp(-dt / .18));
             bassSmooth += (bass - bassSmooth) * (1 - Math.Exp(-dt / .10));
             warmup += (1 - warmup) * (1 - Math.Exp(-dt / .5));
-            return new Snapshot(true, level * (.62 + .38 * warmup), bassSmooth);
+            // Lips: quick to open on a syllable, a little slower to close, like a real mouth.
+            double tau = lipRaw > lip ? .025 : .085;
+            lip += (lipRaw - lip) * (1 - Math.Exp(-dt / tau));
+            return new Snapshot(true, level * (.62 + .38 * warmup), bassSmooth, lip);
         }
     }
 

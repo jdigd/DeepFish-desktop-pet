@@ -205,6 +205,7 @@ internal sealed partial class PetWindow
         if (SkitOn) return "演小剧场";
         if (silent != null) return "做静默表情";
         if (speech.IsSaying) return "说话";
+        if (Singing) return "唱歌"; // 唱的时候让唱歌的姿态来，不跟伴舞抢同一批表情/头部参数
         return null;
     }
 

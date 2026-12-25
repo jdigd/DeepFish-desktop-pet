@@ -1,0 +1,526 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace FishPet;
+
+// Her own Chinese voice for the words she says on the desktop (local addition 2026-12-26).
+// Voice source is the GPT-SoVITS gateway already running for this character (tts-gateway on 9881), same voice as QQ.
+//
+// 2026-12-26 深夜，低延迟改版：以前是整句合成成 WAV 再播（4 秒的话要等 9 秒多才开口，而且几个气泡全合完才出第一句）。
+// 现在走网关的 /v1/audio/stream：GPT-SoVITS 边想边念，第一块约 0.6–0.8 秒就到，后面的 PCM 一边到一边用 waveOut 播，
+// 嘴型按 waveOut 实际播到的位置取这一段的音量包络——听到哪儿，嘴跟到哪儿。网关不在 / 合成失败：返回 null，照旧只出字。
+internal sealed class VoiceClip
+{
+    internal const int SampleRate = 32000, Channels = 1, Bits = 16, ByteRate = SampleRate * Channels * Bits / 8;
+    // GPT-SoVITS outputs quiet (peak ~0.16-0.30). Old path normalised the whole file to 0.90; a stream has no whole
+    // file up front, so apply a fixed gain (with soft clamp at full scale) as samples arrive.
+    private const double OutputGain = 3.5;
+    // 峰值不再硬削：超过拐点后平滑压到 0.96 以内（2026-12-26 深夜，缘说有时变哑；流式没法预知整句峰值，
+    // 原固定 3.9 倍会把个别响的音节顶到 1.0 以上。3.5 倍下实测句子的峰值都落在拐点附近或以下，
+    // 只有最响的采样被轻轻压一下，正常音量部分仍是纯线性）。
+    private const double LimitKnee = .88, LimitHead = .08;
+    private const int FrameSamples = SampleRate / 50; // 20 ms, the mouth envelope's frame
+
+    private readonly object gate = new();
+    private readonly CancellationTokenSource cancel = new();
+    private readonly TaskCompletionSource<bool> firstAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private byte[] pcm = new byte[256 * 1024];
+    private int length;
+    private bool hasLeftover;
+    private byte leftover;
+    private readonly List<float> frames = new();
+    private double frameEnergy;
+    private int frameFill;
+    private double refLevel = 1;
+    private bool refDirty = true;
+    private int finished; // 0 still coming, 1 complete, 2 failed / cancelled
+    private readonly double estimate;
+
+    internal VoiceClip(string text, double leadEstimate = 1.0)
+    {
+        Text = text;
+        LeadEstimate = leadEstimate;
+        // Measured with her voice at speed 0.95: about 0.20 s of audio per character (punctuation included).
+        // Only used to pace the bubble until the real end of the clip is known.
+        estimate = Math.Max(.3, text.Length * .20);
+    }
+
+    internal string Text { get; }
+    // 气泡先出字、声音稍后才到：预计从开口到第一声的这段留白，给气泡的节奏对齐用。
+    internal double LeadEstimate { get; }
+    internal CancellationToken Cancellation => cancel.Token;
+    internal Task<bool> FirstAudio => firstAudio.Task;
+    internal Task Closed => closed.Task;
+    internal bool Finished => Volatile.Read(ref finished) != 0;
+    internal bool Succeeded => Volatile.Read(ref finished) == 1;
+
+    // How long the speech really is once known; before that, the estimate that keeps the bubble moving.
+    internal double TimingSeconds
+    {
+        get
+        {
+            lock (gate) return (Volatile.Read(ref finished) == 1 && length > 0) ? length / (double)ByteRate : estimate;
+        }
+    }
+    // 气泡从开始打字到这句声音播完的总时长估计：开口前的留白 + 语音本身。
+    internal double BubbleSeconds => LeadEstimate + TimingSeconds;
+
+    internal int Count { get { lock (gate) return length; } }
+
+    // Returns true when this append delivered the very first audible data.
+    internal bool Append(byte[] data, int offset, int count, double? gainOverride = null)
+    {
+        bool first = false;
+        lock (gate)
+        {
+            if (Volatile.Read(ref finished) != 0) return false;
+            int wasLength = length;
+            int i = offset, end = offset + count;
+            if (hasLeftover && i < end)
+            {
+                AddSample((short)(leftover | (data[i] << 8)), gainOverride ?? OutputGain);
+                hasLeftover = false;
+                i++;
+            }
+            while (i + 1 < end)
+            {
+                AddSample((short)(data[i] | (data[i + 1] << 8)), gainOverride ?? OutputGain);
+                i += 2;
+            }
+            if (i < end) { leftover = data[i]; hasLeftover = true; }
+            first = wasLength == 0 && length > 0;
+        }
+        if (first) firstAudio.TrySetResult(true);
+        return first;
+    }
+
+    private void AddSample(short raw, double gain)
+    {
+        // 音量在增益之后统一乘（0–1，update_settings 的 voice_volume），已合成/正在播的也立即跟着变。
+        double x = raw * gain * TtsVoice.Volume / 32768.0;
+        double size = Math.Abs(x);
+        if (size > LimitKnee) size = LimitKnee + LimitHead * Math.Tanh((size - LimitKnee) / LimitHead);
+        if (x < 0) size = -size;
+        int boosted = (int)Math.Round(size * 32768.0);
+        if (boosted > 32767) boosted = 32767; else if (boosted < -32767) boosted = -32767;
+        if (length + 2 > pcm.Length) Array.Resize(ref pcm, pcm.Length * 2);
+        pcm[length++] = (byte)(boosted & 0xFF);
+        pcm[length++] = (byte)((boosted >> 8) & 0xFF);
+        double v = boosted / 32768.0;
+        frameEnergy += v * v;
+        if (++frameFill >= FrameSamples)
+        {
+            frames.Add((float)Math.Sqrt(frameEnergy / FrameSamples));
+            frameEnergy = 0;
+            frameFill = 0;
+            refDirty = true;
+        }
+    }
+
+    // Copies up to 'count' bytes of PCM from byte offset into an unmanaged playback buffer; returns bytes copied.
+    internal int CopyOut(int offset, IntPtr destination, int count)
+    {
+        lock (gate)
+        {
+            int take = Math.Min(count, length - offset);
+            if (take <= 0) return 0;
+            if (take > 0) Marshal.Copy(pcm, offset, destination, take);
+            return take;
+        }
+    }
+
+    // Mouth opening (0..1) at played time t seconds: RMS of the 20 ms frame actually being heard, relative to the
+    // loud parts of this same clip (95th percentile), like the old WAV envelope.
+    internal double LevelAt(double seconds)
+    {
+        lock (gate)
+        {
+            if (frames.Count == 0) return 0;
+            if (refDirty)
+            {
+                var sorted = frames.Where(v => v > 0).OrderBy(v => v).ToArray();
+                if (sorted.Length > 0) refLevel = sorted[Math.Min(sorted.Length - 1, (int)(sorted.Length * .95))];
+                refDirty = false;
+            }
+            int i = (int)Math.Floor(seconds * 50.0);
+            if (i < 0 || i >= frames.Count || refLevel < .002) return 0;
+            return Math.Clamp(frames[i] / refLevel, 0, 1) * .74;
+        }
+    }
+
+    internal void Complete()
+    {
+        bool any;
+        lock (gate) any = length > 0;
+        if (Interlocked.CompareExchange(ref finished, any ? 1 : 2, 0) == 0) closed.TrySetResult(true);
+        firstAudio.TrySetResult(false);
+    }
+
+    internal void Fail()
+    {
+        Interlocked.CompareExchange(ref finished, 2, 0);
+        closed.TrySetResult(true);
+        firstAudio.TrySetResult(false);
+    }
+
+    internal void Cancel()
+    {
+        Fail();
+        try { cancel.Cancel(); } catch { }
+    }
+}
+
+internal sealed class VoiceSpeaker
+{
+    // winmm waveOut: ASIO-free, no window/COM, and it lets us queue small PCM buffers as they arrive from the network.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WAVEFORMATEX
+    {
+        public ushort wFormatTag, nChannels;
+        public uint nSamplesPerSec, nAvgBytesPerSec;
+        public ushort nBlockAlign, wBitsPerSample, cbSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WAVEHDR
+    {
+        public IntPtr lpData;
+        public uint dwBufferLength, dwBytesRecorded;
+        public IntPtr dwUser;
+        public uint dwFlags, dwLoops;
+        public IntPtr lpNext, reserved;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 12)]
+    private struct MMTIME
+    {
+        [FieldOffset(0)] public uint wType;
+        [FieldOffset(4)] public uint value;
+    }
+
+    [DllImport("winmm.dll", EntryPoint = "waveOutOpen")]
+    private static extern int WaveOutOpen(out IntPtr hwo, uint device, ref WAVEFORMATEX format, IntPtr callback, IntPtr instance, uint flags);
+    [DllImport("winmm.dll", EntryPoint = "waveOutPrepareHeader")] private static extern int WaveOutPrepareHeader(IntPtr hwo, IntPtr header, uint size);
+    [DllImport("winmm.dll", EntryPoint = "waveOutWrite")] private static extern int WaveOutWrite(IntPtr hwo, IntPtr header, uint size);
+    [DllImport("winmm.dll", EntryPoint = "waveOutUnprepareHeader")] private static extern int WaveOutUnprepareHeader(IntPtr hwo, IntPtr header, uint size);
+    [DllImport("winmm.dll", EntryPoint = "waveOutReset")] private static extern int WaveOutReset(IntPtr hwo);
+    [DllImport("winmm.dll", EntryPoint = "waveOutClose")] private static extern int WaveOutClose(IntPtr hwo);
+    [DllImport("winmm.dll", EntryPoint = "waveOutGetPosition")] private static extern int WaveOutGetPosition(IntPtr hwo, ref MMTIME time, uint size);
+
+    private const uint WaveMapper = 0xFFFFFFFF;
+    private const uint WhdrDone = 0x1;
+    private const int TimeBytes = 4;
+    private const int ChunkBytes = 6400; // 0.10 s per buffer
+    private const int QueueBuffers = 8;  // up to 0.8 s queued ahead of the sound card
+
+    private sealed class WaveBuffer : IDisposable
+    {
+        internal IntPtr Header, Data;
+        internal bool InFlight;
+        internal WaveBuffer(int bytes)
+        {
+            Header = Marshal.AllocHGlobal(Marshal.SizeOf<WAVEHDR>());
+            Data = Marshal.AllocHGlobal(bytes);
+            Marshal.StructureToPtr(new WAVEHDR(), Header, false);
+        }
+        internal void HeaderFor(int bytes)
+        {
+            Marshal.StructureToPtr(new WAVEHDR { lpData = Data, dwBufferLength = (uint)bytes }, Header, false);
+        }
+        public void Dispose()
+        {
+            if (Header != IntPtr.Zero) { Marshal.FreeHGlobal(Header); Header = IntPtr.Zero; }
+            if (Data != IntPtr.Zero) { Marshal.FreeHGlobal(Data); Data = IntPtr.Zero; }
+        }
+    }
+
+    private readonly object gate = new();
+    private VoiceClip? playing;
+    private IntPtr handle;
+    private int generation;
+
+    internal bool Speaking { get { lock (gate) return playing != null; } }
+    internal bool IsPlaying(VoiceClip clip) { lock (gate) return ReferenceEquals(playing, clip); }
+
+    // Mouth opening from the position the sound card reports; -1 when she is not speaking with her voice.
+    internal double LipNow()
+    {
+        lock (gate)
+        {
+            if (playing == null) return -1;
+            if (handle == IntPtr.Zero) return 0;
+            var at = new MMTIME { wType = TimeBytes };
+            if (WaveOutGetPosition(handle, ref at, (uint)Marshal.SizeOf<MMTIME>()) != 0) return 0;
+            return playing.LevelAt(at.value / (double)VoiceClip.ByteRate);
+        }
+    }
+
+    internal void Play(VoiceClip next)
+    {
+        Stop();
+        int mine;
+        lock (gate) { mine = generation; playing = next; handle = IntPtr.Zero; }
+        var feeder = new Thread(() => Feed(next, mine)) { IsBackground = true, Name = "FishPetVoice" };
+        feeder.Start();
+    }
+
+    internal void Stop()
+    {
+        VoiceClip? was;
+        lock (gate) { generation++; was = playing; playing = null; handle = IntPtr.Zero; }
+        was?.Cancel();
+    }
+
+    private void Feed(VoiceClip clip, int mine)
+    {
+        IntPtr h = IntPtr.Zero;
+        var buffers = new WaveBuffer[QueueBuffers];
+        try
+        {
+            var format = new WAVEFORMATEX
+            {
+                wFormatTag = 1, nChannels = VoiceClip.Channels, nSamplesPerSec = VoiceClip.SampleRate,
+                nAvgBytesPerSec = VoiceClip.ByteRate, nBlockAlign = VoiceClip.Channels * VoiceClip.Bits / 8,
+                wBitsPerSample = VoiceClip.Bits, cbSize = 0,
+            };
+            int rc = WaveOutOpen(out h, WaveMapper, ref format, IntPtr.Zero, IntPtr.Zero, 0);
+            if (rc != 0) { Places.Log("语音播放失败：waveOutOpen 返回 " + rc); h = IntPtr.Zero; return; }
+            lock (gate)
+            {
+                if (mine != generation) return;
+                handle = h;
+            }
+            uint headerSize = (uint)Marshal.SizeOf<WAVEHDR>();
+            for (int i = 0; i < buffers.Length; i++) buffers[i] = new WaveBuffer(ChunkBytes);
+            int offset = 0;
+            while (mine == Volatile.Read(ref generation))
+            {
+                foreach (var buffer in buffers)
+                {
+                    if (buffer.InFlight)
+                    {
+                        var header = Marshal.PtrToStructure<WAVEHDR>(buffer.Header);
+                        if ((header.dwFlags & WhdrDone) == 0) continue;
+                        WaveOutUnprepareHeader(h, buffer.Header, headerSize);
+                        buffer.InFlight = false;
+                    }
+                    // Copy from the clip straight into this buffer's unmanaged PCM memory.
+                    int taken = clip.CopyOut(offset, buffer.Data, ChunkBytes);
+                    if (taken <= 0) continue;
+                    offset += taken;
+                    buffer.HeaderFor(taken);
+                    rc = WaveOutPrepareHeader(h, buffer.Header, headerSize);
+                    if (rc == 0) rc = WaveOutWrite(h, buffer.Header, headerSize);
+                    if (rc != 0) { Places.Log("语音播放失败：waveOutWrite 返回 " + rc); break; }
+                    buffer.InFlight = true;
+                }
+                bool any = false;
+                foreach (var buffer in buffers) if (buffer.InFlight) { any = true; break; }
+                if (!any && clip.Finished)
+                {
+                    int count; lock (gate) count = clip.Count;
+                    if (count <= offset) break;
+                }
+                Thread.Sleep(any ? 5 : 4);
+            }
+        }
+        catch (Exception error)
+        {
+            Places.Log("语音播放出错：" + error.Message);
+        }
+        finally
+        {
+            lock (gate)
+            {
+                if (mine == generation)
+                {
+                    if (handle == h) handle = IntPtr.Zero;
+                    if (ReferenceEquals(playing, clip)) playing = null;
+                }
+            }
+            if (h != IntPtr.Zero)
+            {
+                try { WaveOutReset(h); } catch { }
+                foreach (var buffer in buffers)
+                {
+                    if (buffer == null) continue;
+                    if (buffer.InFlight)
+                    {
+                        for (int waited = 0; waited < 100; waited++)
+                        {
+                            if ((Marshal.PtrToStructure<WAVEHDR>(buffer.Header).dwFlags & WhdrDone) != 0) break;
+                            Thread.Sleep(2);
+                        }
+                        try { WaveOutUnprepareHeader(h, buffer.Header, (uint)Marshal.SizeOf<WAVEHDR>()); } catch { }
+                        buffer.InFlight = false;
+                    }
+                    buffer.Dispose();
+                }
+                try { WaveOutClose(h); } catch { }
+            }
+            else
+            {
+                foreach (var buffer in buffers) buffer?.Dispose();
+            }
+        }
+    }
+}
+
+internal static class TtsVoice
+{
+    // The gateway that already carries her own voice (F:\fish\tools\tts-gateway.mjs).
+    private static readonly string StreamUrl = Environment.GetEnvironmentVariable("FISHPET_TTS_STREAM_URL") ?? "http://127.0.0.1:9881/v1/audio/stream";
+    private static readonly string FullUrl = Environment.GetEnvironmentVariable("FISHPET_TTS_FULL_URL") ?? "http://127.0.0.1:9881/v1/audio/full";
+    // 2026-12-26 03:3x：很短的台词（语气词、几个字的回应）改走整句高质量合成——只有一两秒的话，
+    // 非流式整句算完也就 1 秒出头，音质和原来整句合成一样，不会像流式快档那样在短句上念得怪。
+    private const int ShortFullMax = 8;
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(150) };
+    private static readonly ConcurrentDictionary<VoiceClip, byte> Active = new();
+    private static int warned;
+    private static int enabled = 1;
+    private static double volume = 1.0;
+
+    // 2026-12-26 深夜：语音总开关和音量（settings.json 的 VoiceEnabled / VoiceVolume，update_settings 里能改）。
+    internal static bool Enabled { get => Volatile.Read(ref enabled) != 0; set => Volatile.Write(ref enabled, value ? 1 : 0); }
+    internal static double Volume
+    {
+        get => Volatile.Read(ref volume);
+        set => Volatile.Write(ref volume, Math.Clamp(double.IsFinite(value) ? value : 1.0, 0, 1));
+    }
+
+    // Starts synthesis for one bubble right away (or, with 'after', as soon as the previous clip's stream has ended:
+    // GPT-SoVITS answers one at a time, and this keeps the bubbles in order while the next one is already cooking).
+    internal static VoiceClip? Begin(string text, VoiceClip? after = null)
+    {
+        if (!Enabled || string.IsNullOrWhiteSpace(text) || text.Length > 240) return null;
+        bool full = text.Length <= ShortFullMax;
+        var clip = new VoiceClip(text, full ? 1.25 : 1.0);
+        Active[clip] = 0;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (after != null) await after.Closed.ConfigureAwait(false);
+                if (full) await PumpFullAsync(clip).ConfigureAwait(false);
+                else await PumpAsync(clip).ConfigureAwait(false);
+            }
+            finally { Active.TryRemove(clip, out _); }
+        });
+        return clip;
+    }
+
+    // Waits for the first audible data. Returns null when it never came (gateway down / cancelled) -> bubbles only.
+    internal static async Task<VoiceClip?> ReadyAsync(VoiceClip clip, CancellationToken token, TimeSpan? timeout = null)
+    {
+        try
+        {
+            bool ok = await clip.FirstAudio.WaitAsync(timeout ?? TimeSpan.FromSeconds(30), token).ConfigureAwait(false);
+            return ok ? clip : null;
+        }
+        catch (OperationCanceledException)
+        {
+            clip.Cancel();
+            return null;
+        }
+        catch (TimeoutException)
+        {
+            clip.Cancel();
+            return null;
+        }
+    }
+
+    internal static void StopAll()
+    {
+        foreach (var clip in Active.Keys) clip.Cancel();
+    }
+
+    // 短句整句高质量合成：等这一句整段算好，按它自己的峰值归一到 0.90（和老版 WAV 一样），再交给同一个播放器。
+    private static async Task PumpFullAsync(VoiceClip clip)
+    {
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { input = clip.Text, speed = 0.95 });
+            using var request = new HttpRequestMessage(HttpMethod.Post, FullUrl) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+            using var response = await Http.SendAsync(request, clip.Cancellation).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new IOException("TTS HTTP " + (int)response.StatusCode);
+            if (response.Headers.TryGetValues("X-Sample-Rate", out var rates) && long.TryParse(rates.FirstOrDefault(), out var got) && got != VoiceClip.SampleRate)
+                throw new IOException("TTS 返回的采样率不是 32000：" + got);
+            byte[] bytes = await response.Content.ReadAsByteArrayAsync(clip.Cancellation).ConfigureAwait(false);
+            if (bytes.Length < 2) throw new IOException("TTS 返回了空音频");
+            int peak = 0;
+            for (int i = 0; i + 1 < bytes.Length; i += 2)
+            {
+                int v = Math.Abs((int)(short)(bytes[i] | (bytes[i + 1] << 8)));
+                if (v > peak) peak = v;
+            }
+            double gain = peak > 300 ? Math.Min(8.0, 0.90 * 32768.0 / peak) : 3.5;
+            double firstAt = clock.Elapsed.TotalSeconds;
+            clip.Append(bytes, 0, bytes.Length & ~1, gain);
+            clip.Complete();
+            Interlocked.Exchange(ref warned, 0);
+            if (clip.Succeeded) Places.Log($"语音：整句合成好了 {clip.Text.Length} 字 / {clip.TimingSeconds:0.0}s（耗时 {firstAt:0.00}s，峰值 {peak / 32768.0:0.00}）");
+            else Places.Log("语音：整句合成没有拿到音频（只出字）");
+        }
+        catch (OperationCanceledException)
+        {
+            clip.Fail();
+        }
+        catch (Exception error)
+        {
+            clip.Fail();
+            if (Interlocked.Exchange(ref warned, 1) == 0) Places.Log("语音合成不可用（只出字）：" + error.Message);
+        }
+    }
+
+    private static async Task PumpAsync(VoiceClip clip)
+    {
+        var clock = Stopwatch.StartNew();
+        double firstAt = 0;
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { input = clip.Text, speed = 0.95 });
+            using var request = new HttpRequestMessage(HttpMethod.Post, StreamUrl) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, clip.Cancellation).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw new IOException("TTS HTTP " + (int)response.StatusCode);
+            if (response.Headers.TryGetValues("X-Sample-Rate", out var rates) && long.TryParse(rates.FirstOrDefault(), out var got) && got != VoiceClip.SampleRate)
+                throw new IOException("TTS 返回的采样率不是 32000：" + got);
+            using var stream = await response.Content.ReadAsStreamAsync(clip.Cancellation).ConfigureAwait(false);
+            byte[] buffer = new byte[16384];
+            while (true)
+            {
+                int n = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), clip.Cancellation).ConfigureAwait(false);
+                if (n <= 0) break;
+                if (clip.Append(buffer, 0, n) && firstAt == 0)
+                {
+                    firstAt = clock.Elapsed.TotalSeconds;
+                    Places.Log($"语音：第一块到了 {clip.Text.Length} 字 / {firstAt:0.00}s");
+                }
+            }
+            clip.Complete();
+            Interlocked.Exchange(ref warned, 0);
+            if (clip.Succeeded) Places.Log($"语音：流式合成好了 {clip.Text.Length} 字 / {clip.TimingSeconds:0.0}s（第一块 {firstAt:0.00}s，生成完 {clock.Elapsed.TotalSeconds:0.00}s）");
+            else Places.Log("语音：流式合成没有拿到音频（只出字）");
+        }
+        catch (OperationCanceledException)
+        {
+            clip.Fail();
+        }
+        catch (Exception error)
+        {
+            clip.Fail();
+            if (Interlocked.Exchange(ref warned, 1) == 0) Places.Log("语音合成不可用（只出字）：" + error.Message);
+        }
+    }
+}

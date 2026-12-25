@@ -510,7 +510,7 @@ internal sealed class Line
         return lines;
     }
 
-    internal Line(string text, Func<string, double, char, double> act, double charactersPerSecond = CharactersPerSecond)
+    internal Line(string text, Func<string, double, char, double> act, double charactersPerSecond = CharactersPerSecond, double? voiceSeconds = null)
     {
         this.act = act;
         var plain = new System.Text.StringBuilder();
@@ -528,6 +528,14 @@ internal sealed class Line
         }
         Plain = plain.ToString();
         Spoken = steps.Sum(step => step.Seconds);
+        // 2026-12-26: with a synthesized voice clip, stretch the word timing to the clip's real duration so
+        // the bubble, her cues and the last word stay in step with what is heard.
+        if (voiceSeconds is { } voiced && voiced > .05 && Spoken > 0)
+        {
+            double factor = voiced / Spoken;
+            for (int i = 0; i < steps.Count; i++) steps[i] = (steps[i].Cue, steps[i].End, steps[i].Seconds * factor, steps[i].Talks);
+            Spoken = voiced;
+        }
     }
 
     // The words between a cue and the next: how long they take to say, and whether they are said with a "！" or trail off.
