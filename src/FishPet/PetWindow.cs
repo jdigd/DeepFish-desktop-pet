@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -118,6 +118,7 @@ internal sealed partial class PetWindow : Window
     {
         this.settings = settings; this.model = model; this.test = test;
         TtsVoice.Enabled = settings.VoiceEnabled; TtsVoice.Volume = settings.VoiceVolume; // 整具身体的语音开关/音量（2026-12-26 深夜）
+        FrontWindow.Start(); // 轻量桌面感知（2026-12-26）：每 5 秒记一下前台窗口的进程名和标题，不截图
         Condition.Birthday = settings.Birthday; // 生日那天的台词、小剧场（mutter.txt、skits.txt 里的 @生日）
         manualStart = manual;
         standby = settings.StartHidden && !test && !manual; // 手动叫出来的（桌面图标）不管「启动时先收起」，直接露面
@@ -1501,6 +1502,8 @@ internal sealed partial class PetWindow : Window
                 return Tools.Text(new { wearing = Wearing() });
             case "get_state":
                 return Tools.Text(State());
+            case "what_doing":
+                return Tools.Text(FrontWindow.Describe());
             // 托盘底部的「检查更新」按钮走这里（用户 2026-11-12 要的）：不进 MCP 工具表，只给本机控制台用。
             case "check_update":
                 var checkedNow = await updates.Check();
@@ -1784,6 +1787,7 @@ internal sealed partial class PetWindow : Window
         check_updates = settings.CheckUpdates, music_dance = settings.MusicDance, dance_music_apps = settings.DanceMusicApps, dance_browser = settings.DanceBrowser, dance_strength = settings.DanceStrength, coax_sleep = settings.CoaxSleep, coax_lunch = settings.CoaxLunch, sleep_at = settings.SleepAt, lunch_at = settings.LunchAt, birthday = settings.Birthday,
         update = updates.Latest is { } found ? new { current = found.Current, latest = found.Latest, behind = found.Behind, changes = found.Changes, guide = found.Guide } : null,
         idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
+        foreground = FrontWindow.Describe(), // 轻量桌面感知（本机加，2026-12-26）：前台窗口的进程名、标题、归类
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
         affection = AffectionState(), focus = FocusState(), memory = MemoryState(), // 亲密度、番茄钟、记忆条数（本机加，2026-11-08）

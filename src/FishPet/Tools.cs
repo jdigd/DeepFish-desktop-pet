@@ -66,7 +66,8 @@ internal static class Tools
             """{"wear":{"type":"array","items":{"type":"string"}},"remove":{"type":"array","items":{"type":"string"}}}""", []),
         Tool("get_state", "读你现在的状态和设置：体型、穿戴、帧率、大小、气泡大小和停多久、全屏时藏不藏（现在是不是正藏着）、视线是否跟着鼠标、空闲小动作的间隔、窗口位置、是否正在说话；" +
             "插件有新版本时 update 里写着落后几处改动、各是什么；affection 是你和用户的羁绊（0–200 分，五级：初识、磨合、同频、默契、羁绊），说话的亲疏可以跟着它走；" +
-            "focus 是番茄钟（phase：work 专注中、break 休息中、none 没开）；memory 只是小本本里有几条（内容用 recall 查）。", "{}"),
+            "focus 是番茄钟（phase：work 专注中、break 休息中、none 没开）；memory 只是小本本里有几条（内容用 recall 查）；" +
+            "foreground 是轻量桌面感知（本机加，2026-12-26）：用户电脑前台窗口的应用名 app、标题 title、归类 kind、doing 和在这个应用上待了多久 forSeconds——只读进程名和标题，不截图、不读窗口内容、不上传；归类是猜的，别当事实硬说。", "{}"),
         Tool("focus", "番茄钟、专注陪伴：用户说要专注、学习、陪他认真一会儿时用。action：start 开始专注 25 分钟（你会戴上眼镜，只做安静的小动作，不嘀咕、不演小剧场），" +
             "到点会响一声提示音、伸个懒腰叫他休息，休息 5 分钟后再响一声问他继续不继续；stop 提前结束。专注时别用 say 打扰他，除非他先找你。",
             """{"action":{"type":"string","enum":["start","stop"]}}""", ["action"]),
@@ -91,6 +92,9 @@ internal static class Tools
             """{"action":{"type":"string","enum":["start","stop","status"]},"seconds":{"type":"number","minimum":3,"maximum":1800}}""", []),
         Tool("recent_events", "用户最近怎么碰了你：点了哪里（zone：head 头、face 脸、hand 手、skirt 裙子、tail 尾巴、body 身上）、你的反应（reaction）、拖动和放下。" +
             "after 可选：只要这个序号之后的。反应身体自己会做，这里只是让你知道，要不要接一句话由你决定。", """{"after":{"type":"integer","minimum":0}}""", []),
+        Tool("what_doing", "轻量桌面感知（本机加，2026-12-26）：看缘此刻电脑的前台窗口——只读进程名、窗口标题、归类和大概在这个应用上待了多久；不截图、不读窗口里的内容、不联网、不上传。" +
+            "返回 app（应用名）、title（窗口标题，可能有文件名或网页名）、kind（code 写代码、terminal 终端、browser 浏览器、chat 聊天、music 听歌、video 看视频、document 文档、design 设计、game 游戏、agent 在 DSH 跟你说话、pet 在逗你、files 翻文件、other 别的）、doing（人话概括）、fullscreen、forSeconds（在这个应用上连续待了多久）、titleForSeconds。" +
+            "缘问「猜我在干嘛」、你想接一句关于他正在忙的事时用；归类只是按进程名和标题猜的，标题看不出内容就别当成事实硬说。", "{}"),
         Tool("show", "出场：用户叫你出来时用。你本来收着（用户打开了 start_hidden 的话启动后就是收着的；get_state 里 hidden 为 true）就会现身并打个招呼；已经在就什么也不变。出场以后才用 say 在桌面上说话。", "{}"),
         Tool("hide", "收起：用户让你先退下、但不关掉时用。会等话说完、鞠躬、淡出，桌宠程序和接口都还开着，只是不露面（待机表演也停了）；之后只在聊天窗口说话，用户再叫你就 show。想彻底关掉才用 quit。", "{}"),
         Tool("quit", "鞠躬告别，然后收起你的身体（关掉桌宠）。用户让你收起来时用；收起后只在聊天窗口说话，下次用任何工具时会自动再出来。", "{}"),
