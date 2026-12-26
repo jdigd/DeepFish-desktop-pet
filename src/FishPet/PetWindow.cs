@@ -1601,6 +1601,7 @@ internal sealed partial class PetWindow : Window
                     TtsVoice.Volume = settings.VoiceVolume;
                 }
                 if (args.TryGetProperty("free_time", out var freeOn) && freeOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.FreeTime = freeOn.GetBoolean();
+                if (args.TryGetProperty("presence", out var presenceOn) && presenceOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.Presence = presenceOn.GetBoolean();
                 if (args.TryGetProperty("game_mode", out var gameMode) && gameMode.ValueKind == JsonValueKind.String)
                 {
                     var mode = gameMode.GetString();
@@ -1854,6 +1855,7 @@ internal sealed partial class PetWindow : Window
         desk = new { hush = behavior.DoNotDisturb, workSeconds = FrontWindow.WorkSeconds, careAfterSeconds = CareAfterSeconds }, // 桌面感知的回应：现在安不安静、连着忙了多久
         free_time = FreeTimeState(), // 自己的自由时光（2026-12-26 下午）：开关、在不在忙、最近一件、还没讲给缘听的那件
         game_mode = new { mode = settings.GameMode, active = GameModeActive }, // 游戏模式（2026-12-26 下午）：耳朵看到 active 就不收音、不识别
+        presence = PresenceState(), // 存在感（2026-12-26 下午）：缘在不在（锁屏/长时间空闲算走开）、空闲几秒；回来会招呼
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
         affection = AffectionState(), focus = FocusState(), memory = MemoryState(), // 亲密度、番茄钟、记忆条数（本机加，2026-11-08）

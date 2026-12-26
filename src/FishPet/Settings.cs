@@ -62,6 +62,9 @@ internal sealed class Settings
     // 游戏模式（2026-12-26 下午）：auto 自动（前台是游戏/在浏览器看视频/全屏程序时，语音耳朵停听——不收音、不识别，
     // 游戏声不会进耳朵；她自己也安静待机）/ on 手动强制开（耳朵停听）/ off 不启用。只在 settings.json / update_settings 改。
     public string GameMode { get; set; } = "auto";
+    // 存在感（2026-12-26 下午）：缘走开（锁屏，或 10 分钟没动键鼠又不是沉浸看番打游戏）时她安静趴着；
+    // 回来时冒个小气泡用自己的嗓子招呼一句。只读系统空闲时间和锁屏状态，不截屏、不读内容、不联网。默认开。
+    public bool Presence { get; set; } = true;
     // 用户的生日（MM-dd，比如 10-21）：那天她会说生日快乐、演生日小剧场（mutter.txt、skits.txt 里写着 @生日 的）。空着就没有。
     public string Birthday { get; set; } = "";
     // 待机自言自语：桌宠自己调大模型现编嘀咕。
