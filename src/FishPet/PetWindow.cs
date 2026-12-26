@@ -87,6 +87,9 @@ internal sealed partial class PetWindow : Window
     private const double HeadReturnDelay = .5, HeadReturnRate = 1.6, EyeReturnRate = 5;
     // Her lines: one at a time, in order; a line of nothing but 〔〕 plays with no bubble.
     private Task lines = Task.CompletedTask;
+    // 2026-12-26 下午：打断（barge-in）的纪元。每打断一次 +1，老早排进 InTurn 的动作发现纪元变了就跳过；
+    // 下一次 say 新排的动作用的是新纪元，照常说。
+    private long speechEra;
     private Line? silent;
     private readonly Stopwatch silentClock = new();
     private DateTime? relaxAt;
@@ -1161,7 +1164,8 @@ internal sealed partial class PetWindow : Window
         var turn = new TaskCompletionSource();
         var before = lines;
         lines = turn.Task;
-        try { await before; await WaitForLine(token); await act(); }
+        var era = speechEra;
+        try { await before; await WaitForLine(token); if (era != speechEra) return; await act(); }
         finally { turn.SetResult(); }
     }
 
@@ -1524,6 +1528,10 @@ internal sealed partial class PetWindow : Window
             case "night_summary":
                 _ = RingSummary();
                 return Tools.Text(new { ok = true, at = settings.SummaryAt });
+            // 打断（2026-12-26 下午）：缘在她说话时喊名字，耳朵调这个让她马上闭嘴。
+            case "stop_speaking":
+                InterruptSpeech();
+                return Tools.Text(new { stopped = true, saying = speech.IsSaying, voice = voice.Speaking });
             // 自己的自由时光（2026-12-26 下午）：立刻自己找件小事做 / 翻自己的自由时光本。
             case "free_time_now":
                 var chosenKind = Tools.OptionalText(args, "kind");
@@ -1823,7 +1831,7 @@ internal sealed partial class PetWindow : Window
         check_updates = settings.CheckUpdates, music_dance = settings.MusicDance, dance_music_apps = settings.DanceMusicApps, dance_browser = settings.DanceBrowser, dance_strength = settings.DanceStrength, coax_sleep = settings.CoaxSleep, coax_lunch = settings.CoaxLunch, sleep_at = settings.SleepAt, lunch_at = settings.LunchAt, birthday = settings.Birthday,
         update = updates.Latest is { } found ? new { current = found.Current, latest = found.Latest, behind = found.Behind, changes = found.Changes, guide = found.Guide } : null,
         coax_wake = settings.CoaxWake, wake_at = settings.WakeAt, coax_summary = settings.CoaxSummary, summary_at = settings.SummaryAt, // 2026-12-26：起床、睡前小结
-        idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
+        idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, speech_text = speech.Words, mutter_text = mutterSpeech.Words, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
         foreground = FrontWindow.Describe(), // 轻量桌面感知（本机加，2026-12-26）：前台窗口的进程名、标题、归类
         desk = new { hush = behavior.DoNotDisturb, workSeconds = FrontWindow.WorkSeconds, careAfterSeconds = CareAfterSeconds }, // 桌面感知的回应：现在安不安静、连着忙了多久
         free_time = FreeTimeState(), // 自己的自由时光（2026-12-26 下午）：开关、在不在忙、最近一件、还没讲给缘听的那件
