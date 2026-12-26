@@ -553,8 +553,7 @@ internal sealed partial class PetWindow : Window
     // 演示全部待机小动作（临时给用户看）。
     private async void DemoIdle()
     {
-        string[] moods = ["张望", "哼歌", "害羞", "得意", "思考", "打哈欠", "打瞌睡", "歪头", "发呆", "叹气", "玩狗尾草"];
-        foreach (var name in moods)
+        foreach (var name in Behavior.IdleMoves)
         {
             behavior.Show(name, DateTime.UtcNow, 1, force: true);
             await Task.Delay(4200);

@@ -40,8 +40,9 @@ internal static class Catalog
     private static Item Hold(string word, string tip = "") => new(word, Kind.Hold, word, tip, "词:" + word);
     private static Item[] Holds(params string[] words) => words.Select(word => Hold(word)).ToArray();
 
-    // 桌宠 Behavior.Moods 里的 23 个：待机时自己会做的 11 个，和被碰、出场、收起时的反应 12 个。
-    internal static readonly string[] IdleNames = ["张望", "哼歌", "害羞", "得意", "思考", "打哈欠", "打瞌睡", "歪头", "发呆", "叹气", "玩狗尾草"];
+    // 桌宠 Behavior.Moods 里的：待机时自己会做的 16 个（2026-12-26 晚加了吐泡泡、伸懒腰、凑近看、数米粒、晒太阳），和被碰、出场、收起时的反应 12 个。
+    // 只作清单用；真正抽哪些以桌宠 Behavior.IdleMoods 为准（「演示全部待机小动作」由桌宠自己按那份名单走）。
+    internal static readonly string[] IdleNames = ["张望", "哼歌", "害羞", "得意", "思考", "打哈欠", "打瞌睡", "歪头", "发呆", "叹气", "玩狗尾草", "吐泡泡", "伸懒腰", "凑近看", "数米粒", "晒太阳"];
     internal static readonly string[] ReactionNames = ["开心", "生气", "委屈", "心虚", "震惊", "摸头", "戳脸", "挨打", "护裙", "落地", "问候", "告别"];
 
     internal static Section[] Build(IEnumerable<string> skitNames)

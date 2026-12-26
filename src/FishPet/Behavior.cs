@@ -79,10 +79,32 @@ internal sealed class Behavior
         ["唱歌·看你"] = new([], [("EyeSmile", .72), ("EyeOpen", .32), ("ParamMouthForm", 1), ("BrowInnerUp", .25)], 3.4, [("FaceAngleZ", "0:0 .5:7 1.3:-5 2.1:6 3.0:-3 3.4:0"), ("FaceAngleY", "0:0 .6:4 1.5:-2 2.4:3 3.4:0"), ("ViewSquash", "0:0 .6:.012 1.5:.008 3.4:0")], ("默认手切举手", "举手切默认手")),
         ["唱歌·陶醉"] = new([], [("EyeSmile", 1), ("EyeOpen", 0), ("ParamMouthForm", 1), ("BrowInnerUp", .35)], 3.4, [("FaceAngleZ", "0:0 .7:10 1.4:-10 2.2:9 3.1:-5 3.4:0"), ("FaceAngleX", "0:0 .6:3 1.4:-3 2.2:3 3.2:0"), ("LeanInput", "0:0 .8:2 1.6:-1 2.4:2 3.3:0"), ("ViewSquash", "0:0 .8:.014 1.6:-.008 2.4:.012 3.3:0")], ("默认手切举手", "举手切默认手")),
         ["唱歌·俏皮"] = new([], [("EyeSmile", .6), ("REyeSquint", .75), ("LEyeSquint", .15), ("ParamMouthForm", 1), ("MouthX", .25), ("BrowInnerUp", .3)], 3.4, [("FaceAngleZ", "0:0 .5:9 1.2:-7 2.0:8 2.8:-4 3.4:0"), ("FaceAngleY", "0:0 .5:3 1.4:-2 2.4:3 3.4:0")], ("竖手指切出来动画", "竖手指切回默认")),
+        // 2026-12-26 晚：溟汐自己会做的五个待机小动作（第 12 样「更多小动作」）。都只有她这条鱼会做：
+        // 吐泡泡（鼓起腮帮吹一个）、伸懒腰（仰头、闭眼、张嘴，尾巴先伸）、凑近看（好奇心上来，往屏幕前探身，眨眼左右打量）、
+        // 数米粒（低头竖着一根手指一粒一粒数，嘴里念念有词）、晒太阳（闭眼仰脸，慢慢晃，暖洋洋地眯着）。
+        ["吐泡泡"] = new([], [("EyeOpen", .74), ("EyeSmile", .55), ("ParamMouthForm", .45), ("ParamEyeBallY", .3), ("ParamEyeBallX", -.25), ("FaceAngleZ", -5), ("BrowInnerUp", .2)], 4.3,
+            [("FaceAngleZ", "0:0 .8:-4 1.7:-2 2.6:-6 4.3:0"), ("FaceAngleY", "0:0 .7:3 1.7:1 2.7:4 4.3:0"),
+             ("CheeckPuff", "0:0 .35:.75 1.05:.85 1.4:0"), ("MouthFunnel", "0:0 1.15:0 1.35:.9 1.7:.3 2.05:0"), ("Mouthpucker", "0:0 1.15:0 1.35:.6 1.7:.1 2:0"),
+             ("ParamMouthOpenY", "0:0 1.25:0 1.4:.2 1.75:.08 2.05:0"), ("EyeOpen", "0:0 2.1:0 2.22:-.74 2.36:0 3.25:0 3.36:-.74 3.48:0 4.3:0")]),
+        ["伸懒腰"] = new([], [("EyeSmile", .85), ("ParamMouthForm", .65)], 4.0,
+            [("LeanInput", "0:0 .5:2 1.25:8 2.6:7 3.3:0"), ("FaceAngleY", "0:0 .5:7 1.25:16 2.5:14 3.2:-2 3.7:0"), ("FaceAngleZ", "0:0 .6:-4 1.3:-9 2.5:-8 3.2:4 3.8:0"),
+             ("EyeOpen", "0:0 .4:-.25 .9:-1 2.5:-1 2.9:-.35 3.25:0 4:0"), ("ParamMouthOpenY", "0:0 .6:.15 1.15:.72 2.3:.6 2.8:.12 3.15:0"),
+             ("JawOpen", "0:0 .6:.06 1.15:.4 2.3:.32 2.8:0"), ("BrowInnerUp", "0:0 1:.55 2.5:.5 3.1:0"), ("ViewSquash", "0:0 .8:-.03 2.4:-.025 3:.012 3.45:0")]),
+        ["凑近看"] = new([], [("EyeOpen", 1.12), ("BrowInnerUp", .35), ("ParamMouthForm", .25), ("ParamEyeBallY", .1)], 4.0,
+            [("LeanInput", "0:0 .5:0 1.4:-16 1.9:-13 3.1:-15 3.9:0"), ("FaceAngleX", "0:0 .8:0 1.5:9 2.4:8 2.75:-5 3.3:-4 3.9:0"), ("FaceAngleZ", "0:0 .8:0 1.5:-7 2.4:-6 2.75:4 3.3:3 3.9:0"), ("FaceAngleY", "0:0 1.3:5 2.4:3 3.2:6 3.9:0"),
+             ("EyeOpen", "0:0 2.1:0 2.2:-1.12 2.32:0 3.4:0 3.5:-1.12 3.62:0 4:0"), ("ParamEyeBallX", "0:0 1.5:.35 2.4:.3 2.75:-.35 3.3:-.3 3.9:0")]),
+        ["数米粒"] = new([], [("EyeOpen", .9), ("ParamEyeBallY", -.45), ("ParamMouthForm", .5), ("BrowInnerUp", .3), ("FaceAngleY", -9)], 4.2,
+            [("FaceAngleX", "0:0 .5:-8 1.1:-7 1.55:-2 2.2:-3 2.7:7 3.3:5 3.9:0"), ("FaceAngleY", "0:0 .4:-4 .9:-5 3.2:-4 3.9:0"), ("FaceAngleZ", "0:0 .4:3 1.2:6 2.2:2 3.2:5 3.9:0"),
+             ("ParamEyeBallX", "0:0 .4:.55 .9:.4 1.4:0 1.9:-.45 2.4:-.3 2.9:.25 3.4:0"), ("ParamMouthOpenY", "0:0 1.4:0 1.55:.18 1.75:0 2.15:0 2.3:.18 2.5:0 2.85:0 3:.16 3.18:0 4.2:0")],
+            ("竖手指切出来动画", "竖手指切回默认")),
+        ["晒太阳"] = new([], [("EyeSmile", 1), ("EyeOpen", 0), ("ParamMouthForm", .85), ("BrowInnerUp", .25)], 4.4,
+            [("FaceAngleY", "0:0 .7:6 1.7:11 2.9:9 3.8:0"), ("FaceAngleZ", "0:0 .8:5 1.9:-4 2.9:4 4.4:0"), ("FaceAngleX", "0:0 1.3:4 2.7:-3 4.4:0"), ("LeanInput", "0:0 .9:2 1.8:-1 2.9:2 4.4:0"), ("ViewSquash", "0:0 1:.012 3:.01 4.4:0")]),
     };
     // What she does by herself when left alone. A hand only comes up as part of one of these: a gesture on
     // its own for no reason looked odd (the owner, 2026-11-02). Late at night she gets sleepy.
-    private static readonly string[] IdleMoods = ["张望", "哼歌", "害羞", "得意", "思考", "打哈欠", "打瞌睡", "歪头", "发呆", "叹气", "玩狗尾草"];
+    private static readonly string[] IdleMoods = ["张望", "哼歌", "害羞", "得意", "思考", "打哈欠", "打瞌睡", "歪头", "发呆", "叹气", "玩狗尾草", "吐泡泡", "伸懒腰", "凑近看", "数米粒", "晒太阳"];
+    // 给她自己演示待机小动作时也照这份名单来，别在外面另抄一份（2026-12-26：以前 PetWindow 里手抄了 11 个，加了新的会漏）。
+    internal static IReadOnlyList<string> IdleMoves => IdleMoods;
     private static readonly HashSet<string> Sleepy = ["打哈欠", "打瞌睡"];
     internal static int IdleWeight(string name, int hour) => Sleepy.Contains(name) && hour is >= 23 or < 6 ? 4 : 1;
     // 拎着时：嘴张成“啊”、眉毛抬起、圈圈眼；晃动由 PetWindow.Touch 实时驱动。落地见 DragEnd。

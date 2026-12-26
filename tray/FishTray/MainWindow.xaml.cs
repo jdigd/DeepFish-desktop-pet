@@ -709,7 +709,7 @@ public partial class MainWindow : Window
             case Kind.SkitRandom:
                 Notice("▶ 随机来一个小剧场");
                 result = await Pet.Call("coax", new { stage = 6 }); break;
-            case Kind.Demo: Notice("▶ 依次演全部待机小动作（约 45 秒）"); result = await Pet.Call("coax", new { stage = 5 }); break;
+            case Kind.Demo: Notice("▶ 依次演全部待机小动作（约 70 秒）"); result = await Pet.Call("coax", new { stage = 5 }); break;
         }
         if (result is null)
         {

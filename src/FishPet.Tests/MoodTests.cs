@@ -88,6 +88,13 @@ internal static class MoodTests
         check(gloomy.IdlePull("发呆") > baseline.IdlePull("发呆"), "低落时也更容易发呆");
         check(sleepy.IdlePull("打哈欠") > baseline.IdlePull("打哈欠") && sleepy.IdlePull("打瞌睡") > baseline.IdlePull("打瞌睡") && sleepy.IdlePull("发呆") > baseline.IdlePull("发呆"), "没精神时打哈欠、打瞌睡、发呆都更容易抽到");
         check(sleepy.IdlePull("哼歌") < baseline.IdlePull("哼歌") && baseline.IdlePull("张望") == 100, "没精神时不想哼歌；平常的小动作保持原样");
+        // 2026-12-26 晚：五个新小动作也随心情走。
+        check(bright.IdlePull("吐泡泡") > baseline.IdlePull("吐泡泡") && baseline.IdlePull("吐泡泡") > gloomy.IdlePull("吐泡泡"), "心情好时想吐泡泡，低落时不想");
+        check(sleepy.IdlePull("伸懒腰") > baseline.IdlePull("伸懒腰") && bright.IdlePull("伸懒腰") > gloomy.IdlePull("伸懒腰"), "没力气时更想伸个懒腰，低落时提不起劲");
+        check(bright.IdlePull("凑近看") > baseline.IdlePull("凑近看") && gloomy.IdlePull("凑近看") < baseline.IdlePull("凑近看") && sleepy.IdlePull("凑近看") < baseline.IdlePull("凑近看"), "精神好、心情好才想凑近看，低落没劲时不探身");
+        check(bright.IdlePull("数米粒") > baseline.IdlePull("数米粒") && gloomy.IdlePull("数米粒") < baseline.IdlePull("数米粒"), "高兴时连数米粒都来劲");
+        check(bright.IdlePull("晒太阳") > baseline.IdlePull("晒太阳") && baseline.IdlePull("晒太阳") > gloomy.IdlePull("晒太阳"), "心里亮堂时才想晒暖");
+        check(new[] { "吐泡泡", "伸懒腰", "凑近看", "数米粒", "晒太阳" }.All(name => baseline.IdlePull(name) > 0), "新小动作平常也都抽得到");
 
         // 反过来：嗓子的底色。
         var tone = baseline.AdjustTone(.95, 1.0);

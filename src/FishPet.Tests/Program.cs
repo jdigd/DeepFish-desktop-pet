@@ -387,7 +387,10 @@ void VerifyLive2DBehavior()
         strayHand |= sent.Any(command => command.StartsWith("motion ")) && Behavior.Moods[name].Gesture == null;
         grass |= name == "玩狗尾草" && Said("motion 狗尾草切换出来") && Said("anim FaceAngleX 0:0 .5:0 1.2:-10 4.7:-10 5.4:0");
     }
-    Check(done.Count == 11 && !repeated, "all her small moves come round, never one twice in a row");
+    Check(done.Count == 16 && done.Count == Behavior.IdleMoves.Count && !repeated, "all her small moves come round, never one twice in a row");
+    Check(Behavior.IdleMoves.All(Behavior.Moods.ContainsKey) && Behavior.IdleMoves.Distinct().Count() == Behavior.IdleMoves.Count, "every idle move is one of her moods, each listed once");
+    Check(new[] { "吐泡泡", "伸懒腰", "凑近看", "数米粒", "晒太阳" }.All(name => Behavior.IdleMoves.Contains(name) && Behavior.Moods[name].Gesture is null or { On: "竖手指切出来动画" }),
+        "her own five little moves are in the draw, and only the one that counts holds up a finger");
     Check(!strayHand && grass, "a hand comes up only with a move that uses it");
     Check(Behavior.IdleWeight("打瞌睡", 2) > Behavior.IdleWeight("打瞌睡", 14)
         && Behavior.IdleWeight("张望", 2) == Behavior.IdleWeight("张望", 14), "sleepy late at night only");

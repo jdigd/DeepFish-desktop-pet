@@ -23,7 +23,7 @@ namespace FishPet;
 //   所以一次开心到明天还愿意带着一点，一次委屈不会压一整天；隔了很久才打开，她也是按时间自然算过的。
 //
 // 反过来影响什么：
-//   - IdlePull：待机小动作的权重（开心更爱哼歌/得意/玩狗尾草，低落更爱叹气/发呆，没精神爱打瞌睡）。
+//   - IdlePull：待机小动作的权重（开心更爱哼歌/得意/玩狗尾草/吐泡泡/晒太阳，低落更爱叹气/发呆，没精神爱打瞌睡/伸懒腰）。
 //   - AdjustTone：同一副嗓子再带一点底色（心情好稍快稍亮，低落稍慢稍轻）。
 //   - 回来时的招呼：Presence 那边按 Valence 分几档挑话。
 //   - get_state.mood 把现在的名字、两条轴的数值、上一笔是什么都露出来，给 Agent 接着说话用。
@@ -157,6 +157,12 @@ internal sealed class MoodState
             "叹气" => 15 + 240 * down + 40 * tired - 90 * happy,
             "打哈欠" => 95 + 130 * tired - 40 * lively,
             "打瞌睡" => 70 + 190 * tired - 50 * lively,
+            // 2026-12-26 晚加的五个小动作，也各有各的脾气（见 Behavior.Moods）：
+            "吐泡泡" => 85 + 90 * happy + 40 * lively - 70 * down - 30 * tired,   // 心里冒泡时才想吹泡泡
+            "伸懒腰" => 85 + 40 * lively + 80 * tired - 50 * down,               // 越没力气越想伸展一下
+            "凑近看" => 90 + 60 * lively + 60 * happy - 70 * down - 50 * tired,   // 好奇心要精神撑着
+            "数米粒" => 85 + 80 * happy + 30 * lively - 60 * down - 20 * tired,   // 高兴时连数米粒都来劲
+            "晒太阳" => 80 + 110 * happy + 30 * lively - 70 * down - 40 * tired,  // 暖洋洋的，低落时不往光里凑
             _ => 100,
         };
         return (int)Math.Round(Math.Clamp(pull, 0, 400), MidpointRounding.AwayFromZero);
