@@ -15,6 +15,7 @@ VerifyAlarms();
 VerifyFreeTime();
 VerifyWelcome();
 VerifyDance();
+VerifyOwnVoice();
 VerifyBeatTracker();
 Console.WriteLine($"FishPet: {checks} checks passed.");
 
@@ -989,6 +990,44 @@ void VerifyDance()
         if (index % 7 == 3) bumpy.Beat(when.AddSeconds(t + .13)); // 偶尔一拍里多触发一次
     }
     Check(Math.Abs(bumpy.Bpm - 120) < 8, $"漏拍、多拍也不跑偏（估成 {bumpy.Bpm:0}）");
+}
+
+// 分辨是不是自己的声音（2026-12-26 下午）：她自己的嗓子也会从扬声器出来、被声卡回环听见——那不是在放歌；
+// 唱歌的样子只给她自己唱的时候（唱歌插件/手动 sing 报上来的），看视频、放音乐都不会再让她自动张嘴装唱。
+void VerifyOwnVoice()
+{
+    var src = AppContext.BaseDirectory;
+    while (src != null && !Directory.Exists(Path.Combine(src, "src", "FishPet"))) src = Path.GetDirectoryName(src);
+    var code = Path.Combine(src!, "src", "FishPet");
+    var sing = File.ReadAllText(Path.Combine(code, "PetWindow.Sing.cs"));
+    var dance = File.ReadAllText(Path.Combine(code, "PetWindow.Dance.cs"));
+    Check(!sing.Contains("SingingMusicOn") && !sing.Contains("singAuto") && !sing.Contains("BeginSinging(now, 4.0"), "唱歌的样子不再听见电脑里有音乐就自动亮起来");
+    Check(sing.Contains("music?.Forget()"), "她自己的歌一停，把耳朵刚听见的拍子忘掉");
+    Check(dance.Contains("ears.OwnVoice = voice.Speaking"), "耳朵每帧都知道她自己的嗓子是不是在响");
+
+    // 真的喂回环帧：她自己在出声的时候，声卡里再响也不算在放歌；停下来重新听满，才又认得外边的声音。
+    string Frame(double rms, double low) =>
+        "{\"rms\":" + rms.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"bands\":[" + low.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",0.01,0.01,0.01,0.01,0.01,0.01,0.01],\"apps\":[[\"msedge\",0.6]]}";
+    void Feed(Music ears, double seconds)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        while (DateTime.UtcNow < until) { ears.Interpret(Frame(.15, .2)); Thread.Sleep(40); }
+    }
+    using var mine = new Music(true);
+    mine.OwnVoice = true;
+    Feed(mine, 1.5);
+    Check(!mine.Playing, "自己嗓子在响时，声卡里再响也不算在放歌");
+    mine.OwnVoice = false;
+    Feed(mine, 1.4);
+    Check(mine.Playing, "外边的声音（视频、音乐）照样听得出来");
+    mine.OwnVoice = true;
+    Check(!mine.Playing, "她一开口，刚才的「在放歌」立刻作废");
+    mine.OwnVoice = false;
+    Check(!mine.Playing, "说完重新听：不会一下子就算在放歌");
+    Feed(mine, 0.6);
+    Check(!mine.Playing, "还没听满就不算");
+    Feed(mine, 0.9);
+    Check(mine.Playing, "重新听满以后，外边的声音又认得出");
 }
 
 

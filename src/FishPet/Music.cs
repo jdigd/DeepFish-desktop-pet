@@ -35,6 +35,9 @@ internal sealed class Music : IDisposable
     private readonly bool wanted;
     private Process? probe;
     private bool disposed, playing, announced;
+    // 2026-12-26 下午：她自己的嗓子（说话、嘀咕、小剧场、闹钟）也会从扬声器出来、被声卡回环拾到——
+    // 那不是电脑里在放歌，是她自己。这些帧不算拍子、不算「在放歌」；她开口就先把刚才听到的忘掉。
+    private bool ownVoice;
     private int generation, failures;
     private readonly List<DateTime> beatTimes = [];
     private readonly TempoTracker tempo = new();
@@ -58,6 +61,43 @@ internal sealed class Music : IDisposable
     internal bool Playing
     {
         get { lock (gate) return playing; }
+    }
+
+    // 她自己嗓子是不是正在出声（PetWindow 每帧看着 TtsVoice.Speaking 设进来）。
+    // 设成 true 的那一刻就把「在放歌」和攒下的拍子清掉；等她说完，得重新连续听到声音才算在放歌。
+    internal bool OwnVoice
+    {
+        get { lock (gate) return ownVoice; }
+        set
+        {
+            lock (gate)
+            {
+                if (ownVoice == value) return;
+                ownVoice = value;
+                if (value) ForgetLocked();
+            }
+        }
+    }
+
+    // 把刚才听到的声音全忘掉（她自己开嗓了 / 她自己的歌停了）：不算在放歌、拍子清零、各应用电平作废。
+    internal void Forget()
+    {
+        lock (gate) ForgetLocked();
+    }
+
+    private void ForgetLocked()
+    {
+        playing = false;
+        announced = false;
+        soundFor = 0;
+        beatTimes.Clear();
+        tempo.Reset();
+        beats.Reset();
+        apps.Clear();
+        lastOnsetBase = 0;
+        rms = 0; bass = 0; fluxAverage = .012;
+        level = 0; bassSmooth = 0; warmup = 0;
+        lip = 0; lipRaw = 0;
     }
 
     // 现在的节拍速度：锁定了节拍就用它，没有就用老的估法。
@@ -206,8 +246,10 @@ internal sealed class Music : IDisposable
         }
     }
 
-    private void Interpret(string line)
+    // internal：测试里直接喂假的回环行，看「自己的声音」会不会被当成在放歌。
+    internal void Interpret(string line)
     {
+        if (ownVoice) return; // 她自己嗓子在响：这些帧是回声，不是在放歌
         using var json = JsonDocument.Parse(line);
         var root = json.RootElement;
         if (root.TryGetProperty("error", out var error))
@@ -405,7 +447,6 @@ internal sealed class Music : IDisposable
         process?.Dispose();
     }
 }
-
 
 
 

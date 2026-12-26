@@ -11,13 +11,14 @@ namespace FishPet;
 //  · If no track is available, fall back to the live audio envelope from Music (mid-band energy).
 //  · The face changes through Mingxi's own little singing moods: shy at first, then looking at you /
 //    eyes closed / a bit cheeky. Can be overridden manually through the sing tool (HTTP /call/sing or MCP).
+//  · 2026-12-26 下午：只认她自己唱——唱歌插件 pet-sync 或手动 sing 工具报上来的「她在唱」。
+//    以前电脑里一放有拍子的声音（浏览器视频、音乐软件、她自己的回音）也会自动切唱歌的样子，
+//    看视频时嘴跟着视频一张一合，可那不是她在唱。那段自动认领已经拿掉（TickSinging 不再听耳朵的点子）。
 internal sealed partial class PetWindow
 {
     private DateTime singUntil = default;
     private DateTime singNextMoodAt = default;
     private DateTime singStartedAt = default;
-    private bool singAuto;
-    private bool singSuppressed;
     private static readonly string[] SingMoods = ["唱歌·看你", "唱歌·陶醉", "唱歌·看你", "唱歌·俏皮", "唱歌·陶醉"];
 
     // Song-specific mouth track (song.json: "mouth" numbers 0..1, "mouthHz" usually 25).
@@ -30,11 +31,10 @@ internal sealed partial class PetWindow
 
     internal bool Singing => singUntil != default && DateTime.UtcNow < singUntil;
 
-    private void BeginSinging(DateTime now, double seconds, bool auto)
+    private void BeginSinging(DateTime now, double seconds)
     {
         bool was = Singing && singUntil != default;
         singUntil = now.AddSeconds(seconds);
-        singAuto = auto;
         if (!was)
         {
             singStartedAt = now;
@@ -92,7 +92,6 @@ internal sealed partial class PetWindow
         var now = DateTime.UtcNow;
         if (action == "stop")
         {
-            singSuppressed = true;
             stopSingPose();
             return new { singing = false, seconds = 0.0 };
         }
@@ -100,42 +99,32 @@ internal sealed partial class PetWindow
             return new { singing = Singing, seconds = Singing ? Math.Max(0, (singUntil - now).TotalSeconds) : 0.0, songSync = singHasSync && singMouth != null };
         double seconds = 300;
         if (args.TryGetProperty("seconds", out var sv) && sv.TryGetDouble(out var s)) seconds = Math.Clamp(s, 3, 1800);
-        singSuppressed = false;
         ApplySingSync(args);
-        BeginSinging(now, seconds, auto: false);
+        BeginSinging(now, seconds);
         return new { singing = true, seconds = Math.Max(0, (singUntil - now).TotalSeconds), songSync = singHasSync && singMouth != null };
     }
 
     private void stopSingPose()
     {
-        if (singUntil == default && singAuto == false) return;
+        if (singUntil == default) return;
         singUntil = default;
         singNextMoodAt = default;
-        singAuto = false;
         singHasSync = false;
         singMouth = null;
         singSongId = "";
         behavior.Interrupt();
+        // 她自己的歌停了：刚才耳朵听见的是她自己在唱，不是电脑里在放音乐——把拍子忘掉，
+        // 别让歌尾的余音再带她摇一下（2026-12-26 下午）。
+        music?.Forget();
     }
 
-    // Song is recognised from system audio (same whitelist and beat test as MusicTick's dancing).
-    private bool SingingMusicOn()
-    {
-        if (music is not { } ears) return false;
-        return ears.Playing && ears.Rhythmic && ears.AppPlaying(settings.DanceWhitelist, Singing);
-    }
-
+    // 唱歌的样子只给她自己唱的时候（2026-12-26 下午改）：
+    // 以前是耳朵听见电脑里有拍子的声音就自动切唱歌的样子——视频里的歌、音乐软件放的歌、甚至她自己的回音
+    // 都能让她张嘴装唱。现在「在唱」只有两个来源：唱歌插件的 pet-sync（她自己的歌在放）、手动 sing 工具。
+    // 耳朵只留着给没有口型轨的旧歌当嘴型的兜底（UpdateMouth），不再能点亮唱歌的样子。
     private void TickSinging()
     {
         var now = DateTime.UtcNow;
-        bool musicOn = SingingMusicOn();
-        if (!musicOn) singSuppressed = false; // a new song may start singing again
-        if (singAuto && !musicOn) stopSingPose(); // the song stopped / paused
-        if (musicOn && !singSuppressed && (singUntil == default || singAuto))
-        {
-            // Keep the auto singing alive while the song plays (short hold tolerates momentary beat drops).
-            BeginSinging(now, 4.0, auto: true);
-        }
         if (singUntil == default) return;
         if (now >= singUntil) { stopSingPose(); return; }
         // Her own line takes full precedence: lower the singing face/gesture while she talks, so say's own 〔〕

@@ -55,6 +55,9 @@ internal sealed partial class PetWindow
     private void MusicTick()
     {
         if (music is not { } ears) return;
+        // 2026-12-26 下午：分辨是不是自己的声音。她的嗓子在响（说话、嘀咕、小剧场、闹钟）时，
+        // 声卡回环里听见的是她自己——让耳朵把这些帧当回声丢掉，不算在放歌、不算拍子。
+        ears.OwnVoice = voice.Speaking;
         ears.Watch();
         // 只有白名单里的音乐软件在出声才跳（2026-11-10 用户要的）：别被聊天、视频、系统提示带动；2026-11-17 起可以把浏览器也算上（DanceWhitelist）
 
