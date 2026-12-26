@@ -222,6 +222,9 @@ internal sealed class VoiceSpeaker
     [DllImport("winmm.dll", EntryPoint = "waveOutUnprepareHeader")] private static extern int WaveOutUnprepareHeader(IntPtr hwo, IntPtr header, uint size);
     [DllImport("winmm.dll", EntryPoint = "waveOutReset")] private static extern int WaveOutReset(IntPtr hwo);
     [DllImport("winmm.dll", EntryPoint = "waveOutClose")] private static extern int WaveOutClose(IntPtr hwo);
+    // 2026-12-26 下午：先按住、再辨认（barge-in）。暂停/恢复播放：被打断耳朵按住，听清是误报就接着说。
+    [DllImport("winmm.dll", EntryPoint = "waveOutPause")] private static extern uint WaveOutPause(IntPtr hwo);
+    [DllImport("winmm.dll", EntryPoint = "waveOutRestart")] private static extern uint WaveOutRestart(IntPtr hwo);
     [DllImport("winmm.dll", EntryPoint = "waveOutGetPosition")] private static extern int WaveOutGetPosition(IntPtr hwo, ref MMTIME time, uint size);
 
     private const uint WaveMapper = 0xFFFFFFFF;
@@ -255,9 +258,48 @@ internal sealed class VoiceSpeaker
     private VoiceClip? playing;
     private IntPtr handle;
     private int generation;
+    private bool paused;
+    private DateTime pausedAtUtc;
 
     internal bool Speaking { get { lock (gate) return playing != null; } }
     internal bool IsPlaying(VoiceClip clip) { lock (gate) return ReferenceEquals(playing, clip); }
+    internal bool Held { get { lock (gate) return paused; } }
+
+    // 先按住：暂停播放（不是 Stop），麦克风里她的声音立刻小下来；听清是误报就 Resume，从原处接着说。
+    internal bool Pause()
+    {
+        lock (gate)
+        {
+            if (playing == null || handle == IntPtr.Zero) return false;
+            if (paused) return true;
+            if (WaveOutPause(handle) != 0) return false;
+            paused = true; pausedAtUtc = DateTime.UtcNow;
+            return true;
+        }
+    }
+
+    internal bool Resume()
+    {
+        lock (gate)
+        {
+            if (!paused) return false;
+            paused = false;
+            if (playing != null && handle != IntPtr.Zero) WaveOutRestart(handle);
+            return true;
+        }
+    }
+
+    // 按住太久（耳朵那边出了意外、没来恢复）：自己松开接着说，别把她卡在半句话上。
+    internal bool ResumeIfStale(TimeSpan longest)
+    {
+        lock (gate)
+        {
+            if (!paused || DateTime.UtcNow - pausedAtUtc < longest) return false;
+            paused = false;
+            if (playing != null && handle != IntPtr.Zero) WaveOutRestart(handle);
+            return true;
+        }
+    }
 
     // Mouth opening from the position the sound card reports; -1 when she is not speaking with her voice.
     internal double LipNow()
@@ -265,6 +307,7 @@ internal sealed class VoiceSpeaker
         lock (gate)
         {
             if (playing == null) return -1;
+            if (paused) return 0; // 按住的时候嘴闭上；恢复后跟上
             if (handle == IntPtr.Zero) return 0;
             var at = new MMTIME { wType = TimeBytes };
             if (WaveOutGetPosition(handle, ref at, (uint)Marshal.SizeOf<MMTIME>()) != 0) return 0;
@@ -276,7 +319,7 @@ internal sealed class VoiceSpeaker
     {
         Stop();
         int mine;
-        lock (gate) { mine = generation; playing = next; handle = IntPtr.Zero; }
+        lock (gate) { mine = generation; playing = next; handle = IntPtr.Zero; paused = false; }
         var feeder = new Thread(() => Feed(next, mine)) { IsBackground = true, Name = "FishPetVoice" };
         feeder.Start();
     }
@@ -284,7 +327,7 @@ internal sealed class VoiceSpeaker
     internal void Stop()
     {
         VoiceClip? was;
-        lock (gate) { generation++; was = playing; playing = null; handle = IntPtr.Zero; }
+        lock (gate) { generation++; was = playing; playing = null; handle = IntPtr.Zero; paused = false; }
         was?.Cancel();
     }
 
@@ -353,6 +396,7 @@ internal sealed class VoiceSpeaker
                 {
                     if (handle == h) handle = IntPtr.Zero;
                     if (ReferenceEquals(playing, clip)) playing = null;
+                    paused = false;
                 }
             }
             if (h != IntPtr.Zero)

@@ -90,7 +90,8 @@ internal sealed partial class PetWindow
         var now = DateTime.UtcNow;
         behavior.Quiet = focus.Now == FocusTimer.Phase.Work;
         // 轻量桌面感知（本机加，2026-12-26）：缘在看番/视频/打游戏/全屏时安静下来；正演到一半的嘀咕或小剧场也收起（正式说的话不打断）。
-        var hush = FrontWindow.Immersive;
+        // 游戏模式手动 on 时也一样安静待机（2026-12-26 下午）。
+        var hush = FrontWindow.Immersive || settings.GameMode == "on";
         if (hush && !behavior.DoNotDisturb && textIdleActive && !speech.IsSaying) YieldMutter();
         behavior.DoNotDisturb = hush;
         DeskTick(now);

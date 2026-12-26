@@ -59,6 +59,9 @@ internal sealed class Settings
     public bool CoaxSummary { get; set; } = false;
     public string WakeAt { get; set; } = Alarms.DefaultWakeAt;
     public string SummaryAt { get; set; } = Alarms.DefaultSummaryAt;
+    // 游戏模式（2026-12-26 下午）：auto 自动（前台是游戏/在浏览器看视频/全屏程序时，语音耳朵停听——不收音、不识别，
+    // 游戏声不会进耳朵；她自己也安静待机）/ on 手动强制开（耳朵停听）/ off 不启用。只在 settings.json / update_settings 改。
+    public string GameMode { get; set; } = "auto";
     // 用户的生日（MM-dd，比如 10-21）：那天她会说生日快乐、演生日小剧场（mutter.txt、skits.txt 里写着 @生日 的）。空着就没有。
     public string Birthday { get; set; } = "";
     // 待机自言自语：桌宠自己调大模型现编嘀咕。
@@ -121,6 +124,7 @@ internal sealed class Settings
         LunchAt = Alarms.LunchTime(LunchAt) ?? Alarms.DefaultLunchAt;
         WakeAt = Alarms.WakeTime(WakeAt) ?? Alarms.DefaultWakeAt;
         SummaryAt = Alarms.SummaryTime(SummaryAt) ?? Alarms.DefaultSummaryAt;
+        GameMode = GameMode is "auto" or "on" or "off" ? GameMode : "auto";
         Birthday = Condition.NormalBirthday(Birthday) ?? "";
         MutterChance = Math.Clamp(double.IsFinite(MutterChance) ? MutterChance : 0.5, 0, 1);
         VoiceVolume = Math.Clamp(double.IsFinite(VoiceVolume) ? VoiceVolume : 1.0, 0, 1);

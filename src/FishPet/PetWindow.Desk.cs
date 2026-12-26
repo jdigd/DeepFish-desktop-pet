@@ -21,6 +21,10 @@ internal sealed partial class PetWindow
     internal const int CareAfterSeconds = 45 * 60;
     internal const int CareEveryMinutes = 50;
 
+    // 游戏模式（2026-12-26 下午）：on 强制；auto 时前台是游戏、看视频/番或全屏程序也算——语音耳朵靠 get_state 的
+    // game_mode.active 决定停不停听（不收音、不识别）；她自己的安静待机还是照 FrontWindow.Immersive 走。
+    internal bool GameModeActive => settings.GameMode == "on" || (settings.GameMode == "auto" && FrontWindow.Immersive);
+
     // care.txt：每行「文本|动作|道具|条件」，道具、条件可省（没有道具但有条件时道具那栏留空）。
     // 关心台词也放进 textCues / textProps，念的时候走和固定嘀咕同一条路（同一个气泡、同一副嗓子）；
     // 但它们在 behavior 建好之后才加进来，不在待机随机抽签的名单里。

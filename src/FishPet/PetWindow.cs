@@ -896,6 +896,7 @@ internal sealed partial class PetWindow : Window
         if (swayX != 0 || swayY != 0) current.Send(FormattableString.Invariant($"sway {swayX:0} {swayY:0}"));
         UpdateCut();
         UpdateMouth(current);
+        if (voice.ResumeIfStale(TimeSpan.FromSeconds(8))) Places.Log("语音：按住超过 8 秒，自己松开接着说");
         // When the last agent goes, nobody is left to say its work ended. A program on the HTTP interface has no
         // connection to lose: what it starts stays until it says it is done.
         int agents = server?.Connections ?? 0;
@@ -1532,6 +1533,17 @@ internal sealed partial class PetWindow : Window
             case "stop_speaking":
                 InterruptSpeech();
                 return Tools.Text(new { stopped = true, saying = speech.IsSaying, voice = voice.Speaking });
+            // 先按住、再辨认（2026-12-26 下午）：打断耳朵一听到有人声就先暂停她的播放（不是杀掉），
+            // 麦克风里没有她的声音了，识别听得清；确认是缘在喊就 stop_speaking，误报就 resume_speaking 从原处接着说。
+            case "hold_speaking":
+                var wasHeld = voice.Held;
+                var held = voice.Pause();
+                if (held) Places.Log(wasHeld ? "打断：本来就按着（重复 hold）" : "打断：先按住她的话，听清再决定");
+                return Tools.Text(new { held, saying = speech.IsSaying, voice = voice.Speaking });
+            case "resume_speaking":
+                var resumed = voice.Resume();
+                if (resumed) Places.Log("打断：没听清是在喊她——松开，接着往下说");
+                return Tools.Text(new { resumed, saying = speech.IsSaying, voice = voice.Speaking });
             // 自己的自由时光（2026-12-26 下午）：立刻自己找件小事做 / 翻自己的自由时光本。
             case "free_time_now":
                 var chosenKind = Tools.OptionalText(args, "kind");
@@ -1589,6 +1601,12 @@ internal sealed partial class PetWindow : Window
                     TtsVoice.Volume = settings.VoiceVolume;
                 }
                 if (args.TryGetProperty("free_time", out var freeOn) && freeOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.FreeTime = freeOn.GetBoolean();
+                if (args.TryGetProperty("game_mode", out var gameMode) && gameMode.ValueKind == JsonValueKind.String)
+                {
+                    var mode = gameMode.GetString();
+                    if (mode is not ("auto" or "on" or "off")) throw new ArgumentException("game_mode 只能是 auto（自动：打游戏/看视频/全屏时耳朵停听）、on（强制开）或 off（关）。");
+                    settings.GameMode = mode;
+                }
                 if (args.TryGetProperty("start_hidden", out var startHidden) && startHidden.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.StartHidden = startHidden.GetBoolean();
                 if (args.TryGetProperty("keep_on_screen", out var keepOn) && keepOn.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -1831,10 +1849,11 @@ internal sealed partial class PetWindow : Window
         check_updates = settings.CheckUpdates, music_dance = settings.MusicDance, dance_music_apps = settings.DanceMusicApps, dance_browser = settings.DanceBrowser, dance_strength = settings.DanceStrength, coax_sleep = settings.CoaxSleep, coax_lunch = settings.CoaxLunch, sleep_at = settings.SleepAt, lunch_at = settings.LunchAt, birthday = settings.Birthday,
         update = updates.Latest is { } found ? new { current = found.Current, latest = found.Latest, behind = found.Behind, changes = found.Changes, guide = found.Guide } : null,
         coax_wake = settings.CoaxWake, wake_at = settings.WakeAt, coax_summary = settings.CoaxSummary, summary_at = settings.SummaryAt, // 2026-12-26：起床、睡前小结
-        idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, speech_text = speech.Words, mutter_text = mutterSpeech.Words, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
+        idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, speech_text = speech.Words, mutter_text = mutterSpeech.Words, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_held = voice.Held, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
         foreground = FrontWindow.Describe(), // 轻量桌面感知（本机加，2026-12-26）：前台窗口的进程名、标题、归类
         desk = new { hush = behavior.DoNotDisturb, workSeconds = FrontWindow.WorkSeconds, careAfterSeconds = CareAfterSeconds }, // 桌面感知的回应：现在安不安静、连着忙了多久
         free_time = FreeTimeState(), // 自己的自由时光（2026-12-26 下午）：开关、在不在忙、最近一件、还没讲给缘听的那件
+        game_mode = new { mode = settings.GameMode, active = GameModeActive }, // 游戏模式（2026-12-26 下午）：耳朵看到 active 就不收音、不识别
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
         affection = AffectionState(), focus = FocusState(), memory = MemoryState(), // 亲密度、番茄钟、记忆条数（本机加，2026-11-08）
