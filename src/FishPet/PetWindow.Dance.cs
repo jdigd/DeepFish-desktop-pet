@@ -201,6 +201,7 @@ internal sealed partial class PetWindow
         if (standby) return "收起待命";
         if (hiding) return "正在收起";
         if (hiddenForFullscreen) return "全屏让位";
+        if (Sleeping) return "睡着了";
         if (stroking) return "被摸";
         if (dragging) return "被拖";
         if (dizzyOn) return "头晕";

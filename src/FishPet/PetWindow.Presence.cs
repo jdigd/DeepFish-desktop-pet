@@ -105,6 +105,7 @@ internal sealed partial class PetWindow
         else if (!awayNow && presenceAway)
         {
             presenceAway = false;
+            if (Sleeping) WakeFromSleep("缘回来了", false, now);
             var awayFor = now - presenceSince;
             FreeSawUser(); // 刚回来：自由时间重新计时，别一回来就自己念诗
             Places.Log($"存在感：缘回来了（离开了 {Spoken(awayFor)}）");

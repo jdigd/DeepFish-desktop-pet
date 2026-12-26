@@ -78,6 +78,14 @@ internal sealed class Settings
     // 自己的自由时光（2026-12-26 下午）：缘好一阵没理她时，她自己念首小诗或写两笔日记，下次讲话时讲给缘听。
     // 用当前模型现写，会花一点 token；关掉就只是待机小动作和嘀咕。
     public bool FreeTime { get; set; } = true;
+    // 惦记（2026-12-26 夜）：缘说过的带到期时间的小事，到点桌宠自己开口提一句。默认开；只在空闲、没离开、没在忙时提。
+    public bool FollowUps { get; set; } = true;
+    // 按心情挑自己的样子（2026-12-26 夜）：缘手动用 dress 穿的在 Outfit，她自己按心情档挑的配饰/衣服在 AutoLook，两层不混。
+    public bool AutoOutfit { get; set; } = true;
+    public string[] AutoLook { get; set; } = [];
+    public string AutoLookTier { get; set; } = "";
+    // 累了会自己睡（2026-12-26 夜）：夜里没精神或困意攒够了自己趴下睡，早上自己醒；缘碰她、叫她、闹钟响也会醒。
+    public bool AutoSleep { get; set; } = true;
     // 第一次真正出场的欢迎说过没有（Welcome.cs、welcome.txt）。默认 true：已经有 settings.json 的老用户不补说；
     // 只有全新安装（没有 settings.json）才在 Load 里设成 false。
     public bool Welcomed { get; set; } = true;
@@ -114,6 +122,8 @@ internal sealed class Settings
     {
         Shape = FishPet.Shape.Find(Shape).Id;
         Outfit = (Outfit ?? []).Where(item => FishPet.Outfit.Expression(item) != null).Select(item => FishPet.Outfit.Expression(item)!).Distinct().ToArray();
+        AutoLook = (AutoLook ?? []).Where(item => FishPet.Outfit.Expression(item) != null).Select(item => FishPet.Outfit.Expression(item)!).Distinct().ToArray();
+        AutoLookTier ??= "";
         if (!FpsChoices.Contains(Fps)) Fps = 60;
         Scale = Math.Clamp(double.IsFinite(Scale) ? Scale : 1, .5, 2);
         TexScale = TexScale >= 1 ? 1 : TexScale >= 0.5 ? 0.5 : 0.25;

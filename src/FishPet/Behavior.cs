@@ -119,6 +119,12 @@ internal sealed class Behavior
     private DateTime moodUntil, nextIdle;
     private string? lastIdle;
     private bool dragging, wearingGlasses;
+    private bool asleep;
+    private static readonly (string Id, double Value)[] SleepPose =
+    [
+        ("EyeOpen", -1), ("EyeSmile", 0), ("FaceAngleY", -14), ("FaceAngleZ", 8), ("FaceAngleX", -4),
+        ("ParamMouthForm", .15), ("ParamMouthOpenY", .08), ("BrowInnerUp", .22), ("ViewSquash", .018),
+    ];
     private DateTime motionUntil;
     private (string On, string Off)? moodGesture;
     internal string? Showing { get; private set; }
@@ -160,9 +166,31 @@ internal sealed class Behavior
     // A new renderer knows nothing of what the one before showed.
     internal void Resume(DateTime now, int intervalSeconds)
     {
-        mood = null; Showing = null; moodGesture = null; dragging = false; wearingGlasses = false; motionUntil = default;
+        mood = null; Showing = null; moodGesture = null; dragging = false; wearingGlasses = false; motionUntil = default; asleep = false;
         nextIdle = now.AddSeconds(intervalSeconds);
         UpdateGlasses();
+    }
+
+    // 累了会自己睡（2026-12-26 夜）：不是普通待机小动作，是一直保持的睡姿，直到被叫醒或早上自然醒。
+    internal bool Sleeping => asleep;
+    internal void Sleep(DateTime now)
+    {
+        if (asleep) return;
+        EndMood();
+        asleep = true;
+        Showing = "睡着";
+        motionUntil = default;
+        foreach (var (id, value) in SleepPose) send(FormattableString.Invariant($"set {id} {value}"));
+        nextIdle = now.AddMinutes(10);
+    }
+
+    internal void WakeSleep(DateTime now, int intervalSeconds = 300)
+    {
+        if (!asleep) return;
+        asleep = false;
+        Showing = null;
+        foreach (var (id, _) in SleepPose) send($"clear {id}");
+        nextIdle = now.AddSeconds(Math.Max(15, intervalSeconds));
     }
 
     // side: which way she was pushed, 1 to the viewer's right. Clicked again in the middle of a movement the
@@ -322,6 +350,7 @@ internal sealed class Behavior
     internal void Tick(DateTime now, bool speaking, int intervalSeconds)
     {
         if (mood != null && now >= moodUntil) EndMood();
+        if (asleep) return;
         if (speaking || dragging || Touching || mood != null) return;
         var local = now.ToLocalTime();
         var hush = Quiet || DoNotDisturb;

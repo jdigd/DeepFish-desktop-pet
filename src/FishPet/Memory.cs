@@ -65,7 +65,7 @@ internal sealed class MemoryBook
 
     // ---- 记 ----
 
-    internal (MemoryItem Item, string? Replaced, bool Fresh) Remember(string content, string? category, string? slot, int? importance, string? source, string? date, string from, DateTime now)
+    internal (MemoryItem Item, string? Replaced, bool Fresh) Remember(string content, string? category, string? slot, int? importance, string? source, string? date, string from, DateTime now, string? due = null, string? ask = null)
     {
         content = Clean(content);
         if (content.Length == 0) throw new ArgumentException("content 不能是空的：用一句话写清要记的事。");
@@ -80,6 +80,18 @@ internal sealed class MemoryBook
         slot = string.IsNullOrWhiteSpace(slot) ? null : Clean(slot) is { Length: > 0 } s ? (s.Length > 20 ? s[..20] : s) : null;
         int weight = Math.Clamp(importance ?? (category is "事实" or "纪念日" ? 2 : 1), 1, 3);
         long stamp = Unix(now);
+        // 2026-12-26 夜：带到期时间的小事。due 是本机时间 yyyy-MM-dd HH:mm；到点桌宠自己提，不用等缘再问。
+        string? dueOn = null;
+        string cleanAsk = "";
+        if (!string.IsNullOrWhiteSpace(due))
+        {
+            if (!TryFollowTime(due, out var dueAt)) throw new ArgumentException("due 写成 2026-12-27 22:30 这样（本机时间）。");
+            if (dueAt < now.AddSeconds(-30)) throw new ArgumentException("due 已经过去了，换一个还没到的时刻。");
+            dueOn = dueAt.ToString("yyyy-MM-dd HH:mm");
+            cleanAsk = Clean(ask ?? "");
+            if (cleanAsk.Length > 80) cleanAsk = cleanAsk[..80];
+        }
+        else if (!string.IsNullOrWhiteSpace(ask)) throw new ArgumentException("ask 要配着 due 一起给：先说到什么时候提醒，再说想怎么开口。");
 
         // 一模一样的：不重复记，只把它往前提一提
         var same = Items.FirstOrDefault(item => Same(item.Content, content));
@@ -90,6 +102,11 @@ internal sealed class MemoryBook
             if (source == "said") same.Source = "said";
             if (slot != null) same.Slot ??= slot;
             if (day != null) same.Date = day;
+            if (dueOn != null)
+            {
+                same.Follow = new MemoryFollow { On = dueOn, Ask = cleanAsk, Done = false };
+                same.Gentle = true;
+            }
             Save();
             return (same, null, false);
         }
@@ -108,6 +125,8 @@ internal sealed class MemoryBook
         {
             Id = NewId(now), Content = content, Category = category, Slot = slot, Source = source, Importance = weight,
             CreatedAt = stamp, Date = day, From = from,
+            Follow = dueOn == null ? null : new MemoryFollow { On = dueOn, Ask = cleanAsk, Done = false },
+            Gentle = dueOn != null,
         };
         Items.Add(fresh);
         Cap(stamp);
@@ -185,6 +204,38 @@ internal sealed class MemoryBook
         query.Split([' ', ',', '，', '、', '。', '？', '?', '！', '!', '；', ';', '：', ':', '\t', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(word => word.Length > 0).Distinct().Take(8).ToList();
 
+    // ---- 惦记：带到期时间的小事（2026-12-26 夜） ----
+
+    private static readonly string[] FollowFormats = ["yyyy-MM-dd HH:mm", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss"];
+
+    internal static bool TryFollowTime(string? text, out DateTime at) =>
+        DateTime.TryParseExact(text?.Trim(), FollowFormats, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeLocal | System.Globalization.DateTimeStyles.None, out at);
+
+    // 到点了、还没提过、又没旧到不该再提的。按到期先后排，先到先提。
+    internal List<MemoryItem> DueFollowUps(DateTime localNow, TimeSpan lateWindow)
+    {
+        var due = new List<(MemoryItem Item, DateTime At)>();
+        foreach (var item in Items)
+        {
+            if (item.Follow is not { Done: false } follow || !TryFollowTime(follow.On, out var at)) continue;
+            if (at <= localNow && localNow - at <= lateWindow) due.Add((item, at));
+        }
+        return due.OrderBy(entry => entry.At).Select(entry => entry.Item).ToList();
+    }
+
+    internal int PendingFollowUps() => Items.Count(item => item.Follow is { Done: false });
+
+    internal MemoryItem? MarkFollowed(string id, DateTime localNow)
+    {
+        var item = Items.FirstOrDefault(entry => entry.Id == id);
+        if (item?.Follow is not { Done: false } follow) return null;
+        follow.Done = true;
+        item.LastRecalledAt = Unix(localNow);
+        Save();
+        return item;
+    }
+
     // ---- 删、改 ----
 
     internal (MemoryItem Item, string Done) Forget(string id, string? content, string? source, DateTime now)
@@ -223,7 +274,10 @@ internal sealed class MemoryBook
         long stamp = Unix(now);
         var today = DateOnly.FromDateTime(now);
         // 1. 过了日子 3 天的日程收起来（留 3 天给第二版“昨天考试怎么样”）
-        foreach (var item in Items.Where(item => item.Category == "日程" && DaysUntil(item, today) is < -3).ToList()) Retire(item, "expired", stamp);
+        // 0. 过期太久还没机会提的惦记，悄悄标成提过，不让隔了几天回来还念旧账；没到点的照旧留着。
+        foreach (var item in Items.Where(item => item.Follow is { Done: false }))
+            if (!TryFollowTime(item.Follow!.On, out var dueAt) || now - dueAt > TimeSpan.FromHours(24)) item.Follow!.Done = true;
+        foreach (var item in Items.Where(item => item.Category == "日程" && DaysUntil(item, today) is < -3 && item.Follow is not { Done: false }).ToList()) Retire(item, "expired", stamp);
         // 2. 内容一样的合成一条
         foreach (var group in Items.GroupBy(item => Clean(item.Content).ToLowerInvariant()).Where(group => group.Count() > 1).ToList())
         {
@@ -231,7 +285,7 @@ internal sealed class MemoryBook
             foreach (var extra in group.Where(item => item != keep).ToList()) { keep.RecallCount += extra.RecallCount; Retire(extra, "superseded", stamp); }
         }
         // 3. 不重要、60 天没想起的偏好收起来
-        foreach (var item in Items.Where(item => item.Category == "偏好" && item.Importance <= 1 && stamp - (item.LastRecalledAt ?? item.CreatedAt) > 60L * 86400).ToList()) Retire(item, "faded", stamp);
+        foreach (var item in Items.Where(item => item.Category == "偏好" && item.Importance <= 1 && item.Follow is not { Done: false } && stamp - (item.LastRecalledAt ?? item.CreatedAt) > 60L * 86400).ToList()) Retire(item, "faded", stamp);
         // 4. 还超出上限，就按最久没想起的收
         Cap(stamp);
         // 5. 归档太大：只留最近两年
@@ -250,7 +304,7 @@ internal sealed class MemoryBook
     {
         while (Items.Count > Max)
         {
-            var loser = Items.Where(item => item.Category is not ("事实" or "纪念日"))
+            var loser = Items.Where(item => item.Category is not ("事实" or "纪念日") && item.Follow is not { Done: false })
                 .OrderBy(item => item.Importance).ThenBy(item => item.LastRecalledAt ?? item.CreatedAt).FirstOrDefault();
             if (loser == null) break; // 全是事实和纪念日：一条也不扔
             Retire(loser, "full", stamp);

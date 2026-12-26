@@ -26,6 +26,7 @@ affection.json
 mood.json
 memory.json
 memory-archive.json
+treasure/
 
 # 托盘控制台自己记的
 tray/config.json

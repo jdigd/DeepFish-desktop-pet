@@ -21,6 +21,14 @@
     <Compile Include="../FishPet/Affection.cs" Link="Affection.cs" />
     <Compile Include="../FishPet/Mood.cs" Link="Mood.cs" />
     <Compile Include="../FishPet/Links.cs" Link="Links.cs" />
+    <Compile Include="../FishPet/VoiceScript.cs" Link="VoiceScript.cs" />
+    <Compile Include="../FishPet/VoiceEmotes.cs" Link="VoiceEmotes.cs" />
+    <Compile Include="../FishPet/Treasure.cs" Link="Treasure.cs" />
+    <Compile Include="../FishPet/Doodle.cs" Link="Doodle.cs" />
+    <Compile Include="../FishPet/AutoOutfit.cs" Link="AutoOutfit.cs" />
+    <Compile Include="../FishPet/Rest.cs" Link="Rest.cs" />
+    <Compile Include="../FishPet/ScreenCapture.cs" Link="ScreenCapture.cs" />
+    <Compile Include="../FishPet/MemoryAtlas.cs" Link="MemoryAtlas.cs" />
     <Compile Include="../FishPet/Memory.cs" Link="Memory.cs" />
     <Compile Include="../FishPet/MemoryView.cs" Link="MemoryView.cs" />
     <Compile Include="../FishPet/Alarms.cs" Link="Alarms.cs" />

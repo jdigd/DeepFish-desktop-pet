@@ -39,6 +39,7 @@ internal sealed partial class PetWindow
             Places.Log($"到点：{slot.Name}（她收着待命，不提醒）"); // 留个底，方便查“昨晚怎么没哄”
             return;
         }
+        if (Sleeping) WakeFromSleep("到点提醒", false, DateTime.UtcNow);
         alarmBusy = true;
         try
         {

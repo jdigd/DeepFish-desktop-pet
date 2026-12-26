@@ -25,6 +25,7 @@ internal sealed partial class PetWindow
     // 用户本人有动静（点她、拖她、点托盘、发消息……）。
     private void BondSeen()
     {
+        if (Sleeping) WakeFromSleep("缘有动静", false, DateTime.UtcNow);
         FreeSawUser(); // 自己的自由时间：缘有动静就重新计时（2026-12-26 下午）
         if (test) return;
         affection.Seen(DateTime.Now);

@@ -30,11 +30,12 @@ internal sealed partial class PetWindow
         {
             case "remember":
                 var (item, replaced, fresh) = book.Remember(Tools.RequiredText(args, "content", 200), Tools.OptionalText(args, "category"), Tools.OptionalText(args, "slot"),
-                    OptionalInt(args, "importance"), Tools.OptionalText(args, "source"), Tools.OptionalText(args, "date"), "ai", now);
+                    OptionalInt(args, "importance"), Tools.OptionalText(args, "source"), Tools.OptionalText(args, "date"), "ai", now,
+                    Tools.OptionalText(args, "due"), Tools.OptionalText(args, "ask"));
                 if (fresh && !standby && !speech.IsSaying) body.Apply("微点头"); // 记下了
                 if (fresh) MemoryView.Log(MemoryLogFile, replaced == null ? "remember" : "replace", item.Id, item.Content, replaced, item.Source, now);
                 MemoryView.Export(MemoryViewFile, book.Items, now); // 一模一样的再记一次只是提了提重要度，也跟着更新
-                return Tools.Text(Compact(("id", item.Id), ("remembered", item.Content), ("replaced", replaced), ("already", fresh ? null : true), ("count", book.Count)));
+                return Tools.Text(Compact(("id", item.Id), ("remembered", item.Content), ("replaced", replaced), ("already", fresh ? null : true), ("due", item.Follow is { Done: false } f ? f.On : null), ("ask", item.Follow is { Done: false, Ask.Length: > 0 } a ? a.Ask : null), ("count", book.Count)));
             case "recall":
                 bool old = args.TryGetProperty("archive", out var flag) && flag.ValueKind == JsonValueKind.True;
                 var found = book.Recall(Tools.OptionalText(args, "query"), OptionalInt(args, "limit") ?? 5, old, now);
@@ -44,6 +45,7 @@ internal sealed partial class PetWindow
                     memories = found.Select(entry => Compact(
                         ("id", entry.Item.Id), ("content", entry.Item.Content), ("category", entry.Item.Category),
                         ("guess", entry.Item.Source == "guess" ? true : null), ("date", entry.Item.Date),
+                        ("due", entry.Item.Follow is { Done: false } f ? f.On : null), ("ask", entry.Item.Follow is { Done: false, Ask.Length: > 0 } a ? a.Ask : null),
                         ("ago", MemoryBook.Ago(entry.Item.CreatedAt, stamp)),
                         ("past", entry.Old ? (entry.Item.Why == "superseded" ? "以前的，已被新的取代" : entry.Item.Why == "forgotten" ? "已删掉的" : "很久以前的") : null))).ToArray(),
                     count = book.Count,
@@ -63,5 +65,15 @@ internal sealed partial class PetWindow
     private static System.Collections.Generic.Dictionary<string, object> Compact(params (string Key, object? Value)[] fields) =>
         fields.Where(field => field.Value != null).ToDictionary(field => field.Key, field => field.Value!);
 
-    private object MemoryState() => new { count = Memory.Count, archived = Memory.Archived };
+    private object MemoryState()
+    {
+        var book = Memory;
+        var now = DateTime.Now;
+        var pending = book.Items.Where(item => item.Follow is { Done: false }).OrderBy(item => item.Follow!.On, StringComparer.Ordinal).ToList();
+        return new
+        {
+            count = book.Count, archived = book.Archived,
+            follow_ups = new { enabled = settings.FollowUps, pending = pending.Count, next = pending.FirstOrDefault() is { } next ? new { id = next.Id, due = next.Follow!.On, content = next.Content } : null },
+        };
+    }
 }

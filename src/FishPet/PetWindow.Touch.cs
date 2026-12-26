@@ -142,7 +142,7 @@ internal sealed partial class PetWindow
     {
         zone = null;
         if (!OnHer(local)) return false;
-        zone = Behavior.Zone(Shape.Id, local.X / Width, local.Y / Height, settings.Outfit);
+        zone = Behavior.Zone(Shape.Id, local.X / Width, local.Y / Height, EffectiveOutfit);
         return zone is "head" or "face";
     }
 
@@ -483,7 +483,7 @@ internal sealed partial class PetWindow
         if (dragging || stroking || dizzyOn) { hoverZone = null; return; }
         var at = e.GetPosition(this);
         if (VisualTreeHelper.HitTest(image, at) == null) { hoverZone = null; return; }
-        var zone = Behavior.Zone(Shape.Id, at.X / Width, at.Y / Height, settings.Outfit);
+        var zone = Behavior.Zone(Shape.Id, at.X / Width, at.Y / Height, EffectiveOutfit);
         if (zone != hoverZone) { hoverZone = zone; hoverSince = DateTime.UtcNow; }
     }
 

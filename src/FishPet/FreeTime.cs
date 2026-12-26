@@ -18,8 +18,9 @@ namespace FishPet;
 // 写不成有现成的几句兜底。只读本机时间，日记/记忆不在这里动。
 internal static class FreeTime
 {
-    internal static readonly string[] Kinds = ["poem", "diary"];
-    internal static string Label(string kind) => kind == "poem" ? "诗" : "日记";
+    // 2026-12-26 夜：自由时间不再只有诗和日记——学个小冷知识、给未来的自己写信、画一张歪歪的小画。
+    internal static readonly string[] Kinds = ["poem", "diary", "fact", "letter", "doodle"];
+    internal static string Label(string kind) => kind switch { "poem" => "诗", "diary" => "日记", "fact" => "冷知识", "letter" => "信", "doodle" => "小画", _ => kind };
 
     // 缘没理她满这么久，她才想起干点自己的事；两次之间至少隔这么久。
     internal const int FreeAfterMinutes = 10;
@@ -31,6 +32,7 @@ internal static class FreeTime
         public string Kind { get; set; } = "poem";
         public string Text { get; set; } = ""; // 她念的正文（留着〔〕，多行用 \n）
         public string Tell { get; set; } = ""; // 回头讲给缘听的一整句
+        public string? Image { get; set; } // 小画存在哪（PNG 路径）；别的活动没有
     }
 
     internal sealed class State
@@ -63,10 +65,22 @@ internal static class FreeTime
                 "只写眼前的真东西或心里的真想法：桌上的光、尾巴、白米饭、犯困、窗外的天色、等他忙完这一类。\n" + cues + "。\n" +
                 "只输出诗的正文：一句一行，不要标题、编号、引号、解释。\n" +
                 "例：〔歪头 微笑〕光爬到桌角\n蹭了蹭我的尾巴\n我假装没发现";
-        return who + "现在是" + clock + "，缘好久没理你了，这是你自己的自由时间。你要在自己的小本子上写两笔日记（不是给别人看的流水账）。\n" +
+        if (kind == "diary")
+            return who + "现在是" + clock + "，缘好久没理你了，这是你自己的自由时间。你要在自己的小本子上写两笔日记（不是给别人看的流水账）。\n" +
             "写 1～2 句，25～70 个字：写此刻的一件小事或一个念头，第一人称、口语，有点小俏皮或小情绪；别编发生过的假事，别喊口号。\n" + cues + "。\n" +
             "只输出正文，不要日期、标题、引号、解释。\n" +
             "例：〔半睁 抿嘴〕没人在的时候，连时钟的滴答声都显得很大。我把尾巴盘好，等缘想起我。";
+        if (kind == "fact")
+            return who + "现在是" + clock + "，缘没在跟你说话，这是你自己的自由时间。你刚读到一个小知识，觉得有意思，想等会儿用自己的话讲给缘听。\n" +
+                "写 1～2 句，25～75 个字，第一人称、口语，像「刚知道一件事」那样带一点小惊讶；只写你确定是真的、常见的小知识，别编数据、别装专家、别说教。\n" + cues + "。\n" +
+                "只输出正文，不要标题、编号、引号、解释。\n" +
+                "例：〔睁大 歪头〕刚知道章鱼有三颗心脏，游起来的时候主心脏还会偷懒停一下，难怪它们总爱贴着海底走。";
+        if (kind == "letter")
+            return who + "现在是" + clock + "，缘没在跟你说话，这是你自己的自由时间。你想给未来的自己留一封很短的信，收进百宝箱，等以后翻到。\n" +
+                "写 2～3 句，25～90 个字，第一人称、口语、真心话：可以问以后的自己还爱不爱白米饭、有没有学会把歌唱稳，也可以叮嘱一句别忘了现在的念头。别空泛抒情、别喊口号。\n" + cues + "。\n" +
+                "只输出正文，不要日期、称呼、标题、引号、解释。\n" +
+                "例：〔歪头 微笑〕给以后的鱼：还记得今天馋过一碗热白饭吗？要是还没学会把长句唱稳，也别急，慢慢来，尾巴别翘太高。";
+        return who + "现在是" + clock + "。";
     }
 
     internal static async Task<string?> Write(HttpClient http, string baseUrl, string key, string model, string kind, DateTime local)
@@ -100,7 +114,7 @@ internal static class FreeTime
             var line = raw.Trim();
             if (line.Length == 0 || line.StartsWith("```")) continue;
             line = line.Trim('"', '“', '”', '「', '」', '\'', '‘', '’');
-            line = Regex.Replace(line, @"^(小)?(诗|日记)\s*[:：]\s*", "");
+            line = Regex.Replace(line, @"^(小)?(诗|日记|冷知识|小知识|信|小画)\s*[:：]\s*", "");
             line = Regex.Replace(line, @"^(\d+\s*[\.、\)）]|[①-⑩]|[-*•·])\s*", "");
             line = line.Trim().Trim('"', '”', '’', '」');
             if (line.Length == 0) continue;
@@ -129,8 +143,29 @@ internal static class FreeTime
         "〔歪头 微笑〕没人在的这一小会儿，我把尾巴盘好，数了数光斑，顺便想了一碗热白饭。",
         "〔半睁 叹气〕桌面安安静静的，我就自己跟自己说了两句话，说完觉得还挺好。",
     ];
-    internal static string Fallback(string kind, Random random) =>
-        kind == "poem" ? FallbackPoems[random.Next(FallbackPoems.Length)] : FallbackDiaries[random.Next(FallbackDiaries.Length)];
+    private static readonly string[] FallbackFacts =
+    [
+        "〔睁大 歪头〕刚知道章鱼有三颗心脏，游起来的时候主心脏还会偷懒停一下，难怪它们总爱贴着海底走。",
+        "〔歪头 微笑〕刚知道蜂蜜放很久也不容易坏，因为里面水少、又偏酸，细菌不太住得惯。",
+    ];
+    private static readonly string[] FallbackLetters =
+    [
+        "〔歪头 微笑〕给以后的鱼：还记得今天馋过一碗热白饭吗？要是还没学会把长句唱稳，也别急，慢慢来，尾巴别翘太高。",
+        "〔眯眼笑〕给以后的鱼：别忘了现在这些安静的下午，别忘了自己会吐泡泡，也会想缘。",
+    ];
+    private static readonly string[] FallbackDoodles =
+    [
+        "〔歪头 微笑〕刚才自己画了一尾胖胖的蓝鲸鱼，尾巴翘得有点歪，旁边还吐了三个泡泡。",
+        "〔眯眼笑〕刚才画了一碗冒热气的白米饭，画着画着就饿了。",
+    ];
+    internal static string Fallback(string kind, Random random, string? doodleMotif = null) => kind switch
+    {
+        "poem" => FallbackPoems[random.Next(FallbackPoems.Length)],
+        "diary" => FallbackDiaries[random.Next(FallbackDiaries.Length)],
+        "fact" => FallbackFacts[random.Next(FallbackFacts.Length)],
+        "letter" => FallbackLetters[random.Next(FallbackLetters.Length)],
+        _ => FallbackDoodles[doodleMotif == "whale" ? 0 : doodleMotif == "bowl" ? 1 : random.Next(FallbackDoodles.Length)],
+    };
 
     private static readonly string[] PoemLead =
     [
@@ -142,13 +177,29 @@ internal static class FreeTime
         "〔看过来 眨眼〕对了，刚才我自己待着，随手记了两笔：",
         "〔歪头 微笑〕刚才安静的时候，我写了两笔自己的小日记：",
     ];
+    private static readonly string[] FactLead =
+    [
+        "〔看过来 睁大〕对了，刚才我自己待着，刚知道一件有意思的小事：",
+        "〔歪头 挑眉〕刚才安静的时候学了个小冷知识，讲给你听：",
+    ];
+    private static readonly string[] LetterLead =
+    [
+        "〔歪头 微笑〕对了，刚才我自己待着，给以后的自己写了封短信：",
+        "〔眯眼笑〕刚才安静的时候，我往百宝箱里放了封给未来的信：",
+    ];
+    private static readonly string[] DoodleLead =
+    [
+        "〔眯眼笑 晃头〕对了，刚才我自己待着，画了张小画：",
+        "〔歪头 微笑〕刚才安静的时候，我给自己画了张歪歪的小画：",
+    ];
 
     // 回头讲给缘听的一整句（把多行合成一句念）。
     internal static string Tell(string kind, string plain, Random random)
     {
-        var lead = (kind == "poem" ? PoemLead : DiaryLead)[random.Next(kind == "poem" ? PoemLead.Length : DiaryLead.Length)];
+        var leads = kind switch { "poem" => PoemLead, "diary" => DiaryLead, "fact" => FactLead, "letter" => LetterLead, _ => DoodleLead };
+        var lead = leads[random.Next(leads.Length)];
         var trimmed = plain.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim().TrimEnd('。', '，', '、', '；', ';', ',', '！', '!', '…')).Where(line => line.Length > 0).ToArray();
-        var body = string.Join(kind == "poem" ? "，" : "，", trimmed);
+        var body = string.Join("，", trimmed);
         if (body.Length == 0) return lead;
         return lead + body + "。";
     }
@@ -169,7 +220,8 @@ internal static class FreeTime
             var dir = Path.GetDirectoryName(journalFile);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             if (!File.Exists(journalFile)) File.WriteAllText(journalFile, "# 我的自由时光\n\n", Encoding.UTF8);
-            File.AppendAllText(journalFile, $"## {entry.At} · {Label(entry.Kind)}\n\n{entry.Text}\n\n", Encoding.UTF8);
+            var picture = string.IsNullOrWhiteSpace(entry.Image) ? "" : $"\n\n![小画]({entry.Image})";
+            File.AppendAllText(journalFile, $"## {entry.At} · {Label(entry.Kind)}\n\n{entry.Text}{picture}\n\n", Encoding.UTF8);
         }
         catch (Exception error) { Places.Log("自由时光本写不进去：" + error.Message); }
     }
@@ -181,9 +233,9 @@ internal static class FreeTime
 
     internal static string MemoryText(Entry entry)
     {
-        var kind = entry.Kind == "poem" ? "小诗" : "小日记";
+        var kind = entry.Kind switch { "poem" => "写了小诗", "diary" => "写了小日记", "fact" => "学了个小冷知识", "letter" => "给未来的自己写了封信", "doodle" => "画了张小画", _ => "做了件小事" };
         var plain = string.Join(entry.Kind == "poem" ? "，" : " ", Split(Body.Strip(entry.Text)).Select(line => line.Trim()));
-        return $"自由时光 · 我自己待着的时候写了{kind}：{plain}";
+        return $"自由时光 · 我自己待着的时候{kind}：{plain}";
     }
 
     // 把这一笔也写进共享记忆收件箱（只追加一行 JSON；收件箱不在就跳过，不新建文件）。

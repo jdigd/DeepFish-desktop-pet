@@ -11,6 +11,12 @@ VerifyConditions();
 VerifyBond();
 MoodTests.Run(Check);
 LinksTests.Run(Check);
+VoiceScriptTests.Run(Check);
+TreasureTests.Run(Check);
+AutoOutfitTests.Run(Check);
+RestTests.Run(Check);
+ScreenLookTests.Run(Check);
+MemoryAtlasTests.Run(Check);
 VerifyMemory();
 VerifyMemoryView();
 VerifyAlarms();
@@ -772,6 +778,27 @@ void VerifyMemory()
     File.WriteAllText(Path.Combine(dir, "broken.json"), "{ not json");
     Check(MemoryBook.Load(Path.Combine(dir, "broken.json"), null).Count == 0, "a broken file starts fresh instead of crashing");
 
+    // 惦记（2026-12-26 夜）：带 due 的小事到点才提，提过不重复，重记可重新安排；过期太久悄悄收尾
+    var followPath = Path.Combine(dir, "follow.json");
+    var follow = MemoryBook.Load(followPath, null);
+    var fnow = new DateTime(2026, 12, 26, 19, 0, 0, DateTimeKind.Local);
+    var (followItem, _, followFresh) = follow.Remember("缘说明天要早睡", "事实", null, null, null, null, "ai", fnow, "2026-12-26 19:30", "该准备早点睡啦");
+    Check(followFresh && followItem.Follow is { Done: false, On: "2026-12-26 19:30", Ask: "该准备早点睡啦" } && follow.PendingFollowUps() == 1, "带 due/ask 的小事记下来，带着到期时间和想说的话");
+    Check(follow.DueFollowUps(fnow.AddMinutes(29), TimeSpan.FromHours(24)).Count == 0 && follow.DueFollowUps(fnow.AddMinutes(30), TimeSpan.FromHours(24)).Count == 1, "没到点不提，到点才进待提");
+    var marked = follow.MarkFollowed(followItem.Id, fnow.AddMinutes(31));
+    Check(marked?.Follow is { Done: true } && follow.DueFollowUps(fnow.AddMinutes(32), TimeSpan.FromHours(24)).Count == 0 && MemoryBook.Load(followPath, null).Items[0].Follow is { Done: true }, "提过就标 Done 并落盘，不会追着念第二遍");
+    follow.Remember("缘说明天要早睡", "事实", null, null, null, null, "ai", fnow.AddHours(1), "2026-12-27 22:30", "明天早点睡");
+    Check(follow.Items.First(item => item.Content == "缘说明天要早睡").Follow is { Done: false, On: "2026-12-27 22:30", Ask: "明天早点睡" }, "同一件事重新带 due 记一次，会重新安排并清掉 Done");
+    bool badDue = false; try { follow.Remember("没有到期时间", "事实", null, null, null, null, "ai", fnow, "明天晚上", "提醒"); } catch (ArgumentException) { badDue = true; }
+    bool askNoDue = false; try { follow.Remember("只有 ask", "事实", null, null, null, null, "ai", fnow, null, "提醒"); } catch (ArgumentException) { askNoDue = true; }
+    bool pastDue = false; try { follow.Remember("已经过去", "事实", null, null, null, null, "ai", fnow, "2026-12-26 18:00", "晚了"); } catch (ArgumentException) { pastDue = true; }
+    Check(badDue && askNoDue && pastDue, "due 写错、只给 ask 不给 due、due 已经过去都明确拒绝");
+    var stale = MemoryBook.Load(null, null);
+    stale.Remember("昨天的惦记", "偏好", null, null, null, null, "ai", fnow.AddDays(-2), "2026-12-25 10:00", "");
+    stale.Remember("明天的惦记", "偏好", null, null, null, null, "ai", fnow, "2026-12-27 10:00", "");
+    stale.Tidy(fnow);
+    Check(stale.Items.First(item => item.Content == "昨天的惦记").Follow is { Done: true } && stale.Items.First(item => item.Content == "明天的惦记").Follow is { Done: false }, "过期超过 24 小时还没提的悄悄标成提过，没到点的照旧留着");
+
     // 效率：1000 条也在 5 ms 以内（含写文件）；交给模型的永远不超过 10 条
     var big = MemoryBook.Load(Path.Combine(dir, "big.json"), Path.Combine(dir, "big-archive.json"));
     for (int i = 0; i < 1000; i++) big.Items.Add(new MemoryItem { Id = "x" + i, Content = "第" + i + "件喜欢的东西" + (i % 7 == 0 ? "鱼" : ""), CreatedAt = MemoryBook.Unix(start) + i, Category = "事实" });
@@ -793,7 +820,10 @@ void VerifyMemory()
     var touches = Directory.GetFiles(code, "*.cs").Where(file => !file.EndsWith("Memory.cs") && !file.EndsWith("MemoryView.cs")) // MemoryView 只拿到条目列表，由 VerifyMemoryView 单独守
         .SelectMany(file => File.ReadAllLines(file).Where(line => line.Contains("MemoryCommand") || line.Contains("MemoryState") || line.Contains("memoryBook") || line.Contains("MemoryBook"))).ToArray();
     Check(touches.Length == 2 && touches.Any(line => line.Contains("return MemoryCommand(name, args)")) && touches.Any(line => line.Contains("memory = MemoryState()")), "only the three tools and get_state's count touch the notebook");
-    Check(File.ReadAllText(Path.Combine(code, "PetWindow.Memory.cs")).Contains("MemoryState() => new { count = Memory.Count, archived = Memory.Archived }"), "get_state carries only the counts");
+    var memWindow = File.ReadAllText(Path.Combine(code, "PetWindow.Memory.cs"));
+    Check(memWindow.Contains("count = book.Count, archived = book.Archived") && memWindow.Contains("follow_ups = new { enabled = settings.FollowUps") && memWindow.Contains("content = next.Content"), "get_state carries only counts and the next follow-up summary, never full notebook contents");
+    var followWindow = File.ReadAllText(Path.Combine(code, "PetWindow.FollowUp.cs"));
+    Check(followWindow.Contains("DueFollowUps(") && followWindow.Contains("MarkFollowed(") && followWindow.Contains("SayWithVoiceAsync(line, token)") && followWindow.Contains("!presenceAway") && followWindow.Contains("ClockLink.Holding"), "follow-ups are delivered by the pet herself only when present, idle and not holding a free clock");
     Directory.Delete(dir, true);
 }
 
@@ -816,6 +846,10 @@ void VerifyMemoryView()
     Check(md.Contains("爱吃鱼 · 偏好·食物 · 很重要") && md.Contains("养了一只猫 · 她猜的") && md.Contains("10-21　生日"), "each line carries its notes");
     Check(md.IndexOf("2026-11-11　旅行") is var first and >= 0 && first < md.IndexOf("2026-11-12　考试"), "schedules are listed by date");
     Check(book.Items.All(item => md.Contains("`" + item.Id + "`")), "every memory shows its id so it can be named");
+    var followBook = MemoryBook.Load(null, null);
+    followBook.Remember("喝水", "事实", null, 2, null, null, "ai", t, "2026-11-10 10:30", "该喝水啦");
+    var followMd = MemoryView.Render(followBook.Items, t);
+    Check(followMd.Contains("惦记着 2026-11-10 10:30：该喝水啦"), "a pending follow-up shows its due time and gentle words in the readable view");
 
     // 写盘：整份换掉、不留临时文件；路径是 null 或写不进去都不出错
     string view = Path.Combine(dir, "memory.md");
@@ -1167,6 +1201,14 @@ void VerifyFreeTime()
         Check(Body.Strip(fallback).Length is >= 4 and <= 160, "兜底的" + FreeTime.Label(kind) + "长短合适");
     }
     Check(FreeTime.Prompt("poem", new DateTime(2026, 12, 26, 15, 2, 0)).Contains("15点2分") && FreeTime.Prompt("diary", new DateTime(2026, 12, 26, 15, 2, 0)).Contains("日记"), "给模型的信里写着现在的钟点和该写的那种");
+    Check(FreeTime.Kinds.SequenceEqual(["poem", "diary", "fact", "letter", "doodle"]) && FreeTime.Label("fact") == "冷知识" && FreeTime.Label("letter") == "信" && FreeTime.Label("doodle") == "小画", "自由时间多了冷知识、给未来的信和小画");
+    Check(FreeTime.Prompt("fact", now).Contains("小知识") && FreeTime.Prompt("letter", now).Contains("未来的自己") && FreeTime.Tell("fact", "章鱼有三颗心脏。", new Random(1)).Contains("章鱼"), "冷知识和信的写法各有各的提示，回头讲给缘听的引子也对");
+    Check(FreeTime.MemoryText(new FreeTime.Entry { Kind = "doodle", Text = "〔歪头〕画了一尾胖鲸鱼。" }).Contains("画了张小画") && FreeTime.MemoryText(new FreeTime.Entry { Kind = "letter", Text = "给以后的鱼。" }).Contains("写了封信"), "新活动记进共享记忆时也写着是什么");
+    var png = Doodle.Png(now, 11);
+    Check(png.Length > 2000 && png[0] == 137 && png[1] == 80 && png[2] == 78 && png[3] == 71 && png[12] == (byte)'I' && png[13] == (byte)'H' && png[14] == (byte)'D' && png[15] == (byte)'R'
+        && png[16] == 0 && png[17] == 0 && png[18] == 1 && png[19] == 104 && png[20] == 0 && png[21] == 0 && png[22] == 0 && png[23] == 240, "小画是一张真的 PNG：360×240，有 IHDR");
+    Check(Doodle.Motif(11) is "whale" or "bowl" && Doodle.Motif(11) == Doodle.Motif(11) && Enumerable.Range(0, 20).Any(seed => Doodle.Motif(seed) == "whale") && Enumerable.Range(0, 20).Any(seed => Doodle.Motif(seed) == "bowl"), "小画会画蓝鲸鱼或白米饭，同一颗种子画同一种");
+    Check(FreeTime.Fallback("doodle", new Random(1), "whale").Contains("蓝鲸鱼") && FreeTime.Fallback("doodle", new Random(1), "bowl").Contains("白米饭"), "画的是什么，嘴里说的就是什么");
 
     var dir = Path.Combine(Path.GetTempPath(), "fishpet-freetime-test-" + Guid.NewGuid().ToString("N"));
     try

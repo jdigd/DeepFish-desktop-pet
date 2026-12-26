@@ -438,9 +438,10 @@ internal static class VoiceMood
         if (cues.Length == 0) return (0.95, 1.0);
         double speed = 0.95, energy = 1.0;
         bool Has(string word) => cues.Contains(word, StringComparison.Ordinal);
-        if (Has("大笑") || Has("张嘴") || Has("睁大") || Has("快眨眼") || Has("快点头") || Has("快摇头") || Has("吓一跳") || Has("抓狂") || Has("得瑟")) { speed += 0.07; energy += 0.06; }
+        if (Has("大笑") || Has("笑出声") || Has("张嘴") || Has("睁大") || Has("快眨眼") || Has("快点头") || Has("快摇头") || Has("吓一跳") || Has("抓狂") || Has("得瑟")) { speed += 0.07; energy += 0.06; }
+        if (Has("轻笑") || Has("哼小调")) { speed += 0.04; energy += 0.04; }
         if (Has("晃头") || Has("屑屑眼") || Has("坏笑") || Has("挑眉") || Has("竖手指") || Has("前倾")) { speed += 0.03; energy += 0.03; }
-        if (Has("慢眨眼") || Has("闭眼") || Has("半睁") || Has("犯困") || Has("叹气") || Has("眼泪") || Has("瘪嘴") || Has("慢点头") || Has("慢摇头") || Has("慢晃头")) { speed -= 0.07; energy -= 0.08; }
+        if (Has("慢眨眼") || Has("闭眼") || Has("半睁") || Has("犯困") || Has("叹气") || Has("轻叹") || Has("眼泪") || Has("瘪嘴") || Has("慢点头") || Has("慢摇头") || Has("慢晃头")) { speed -= 0.07; energy -= 0.08; }
         if (Has("八字眉") || Has("低头") || Has("嘟嘴")) { speed -= 0.03; energy -= 0.03; }
         return (Math.Clamp(speed, 0.82, 1.15), Math.Clamp(energy, 0.82, 1.12));
     }
@@ -453,9 +454,9 @@ internal static class VoiceMood
         if (cues.Length == 0) return 3.5;
         bool Has(string word) => cues.Contains(word, StringComparison.Ordinal);
         double longest = 3.5;
-        if (Has("大笑") || Has("坏笑") || Has("屑屑眼") || Has("得瑟") || Has("笑眼") || Has("眯眼笑") || Has("晃头")) longest = Math.Max(longest, 7.0);
+        if (Has("大笑") || Has("坏笑") || Has("屑屑眼") || Has("得瑟") || Has("笑眼") || Has("眯眼笑") || Has("晃头") || Has("轻笑") || Has("笑出声") || Has("哼小调")) longest = Math.Max(longest, 7.0);
         if (Has("脸红") || Has("嘟嘴") || Has("瞟一眼") || Has("爱心眼")) longest = Math.Max(longest, 8.0);
-        if (Has("眼泪") || Has("瘪嘴") || Has("八字眉") || Has("叹气")) longest = Math.Max(longest, 9.0);
+        if (Has("眼泪") || Has("瘪嘴") || Has("八字眉") || Has("叹气") || Has("轻叹")) longest = Math.Max(longest, 9.0);
         if (Has("黑脸") || Has("皱眉") || Has("鼓腮") || Has("冷汗") || Has("＞＜")) longest = Math.Max(longest, 6.0);
         return longest;
     }
@@ -468,7 +469,7 @@ internal static class TtsVoice
     private static readonly string FullUrl = Environment.GetEnvironmentVariable("FISHPET_TTS_FULL_URL") ?? "http://127.0.0.1:9881/v1/audio/full";
     // 2026-12-26 03:3x：很短的台词（语气词、几个字的回应）改走整句高质量合成——只有一两秒的话，
     // 非流式整句算完也就 1 秒出头，音质和原来整句合成一样，不会像流式快档那样在短句上念得怪。
-    private const int ShortFullMax = 8;
+    private const int ShortFullMax = VoiceScript.ShortFullMax;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(150) };
     private static readonly ConcurrentDictionary<VoiceClip, byte> Active = new();
     private static int warned;
@@ -485,19 +486,26 @@ internal static class TtsVoice
 
     // Starts synthesis for one bubble right away (or, with 'after', as soon as the previous clip's stream has ended:
     // GPT-SoVITS answers one at a time, and this keeps the bubbles in order while the next one is already cooking).
-    internal static VoiceClip? Begin(string text, VoiceClip? after = null, double speed = 0.95, double energy = 1.0)
+    internal static VoiceClip? Begin(string text, VoiceClip? after = null, double speed = 0.95, double energy = 1.0, string? cues = null)
     {
         if (!Enabled || string.IsNullOrWhiteSpace(text) || text.Length > 240) return null;
-        bool full = text.Length <= ShortFullMax;
-        var clip = new VoiceClip(text, full ? 1.25 : 1.0, speed, energy);
+        // 2026-12-26 夜：不再让 9 字以上长句走流式快档。切成小段后逐段要 /v1/audio/full 高质量整句：
+        // 第一段算好就先播，同时后台已经在算下一段（前一段在播的时候下一段在下），尾音不再被快档削坏。
+        var parts = VoiceScript.Split(text);
+        bool full = parts.Count <= 1;
+        // 2026-12-26 夜：〔轻笑〕〔笑出声〕〔轻叹〕〔哼小调〕→ 先放事先备好的气声，再念正文。
+        var emoteName = VoiceEmotes.NameFrom(cues);
+        byte[]? emote = VoiceEmotes.Load(emoteName);
+        if (emote != null) Places.Log($"语音：先出一声{emoteName}");
+        var clip = new VoiceClip(text, full ? 1.25 : 1.8, speed, energy);
         Active[clip] = 0;
         _ = Task.Run(async () =>
         {
             try
             {
                 if (after != null) await after.Closed.ConfigureAwait(false);
-                if (full) await PumpFullAsync(clip).ConfigureAwait(false);
-                else await PumpAsync(clip).ConfigureAwait(false);
+                if (full) await PumpFullAsync(clip, emote).ConfigureAwait(false);
+                else await PumpPartsAsync(clip, parts, emote).ConfigureAwait(false);
             }
             finally { Active.TryRemove(clip, out _); }
         });
@@ -529,27 +537,53 @@ internal static class TtsVoice
         foreach (var clip in Active.Keys) clip.Cancel();
     }
 
-    // 短句整句高质量合成：等这一句整段算好，按它自己的峰值归一到 0.90（和老版 WAV 一样），再交给同一个播放器。
-    private static async Task PumpFullAsync(VoiceClip clip)
+    // 向网关要一段整句高质量 PCM（/v1/audio/full，非流式快档）。不修改 clip，成功返回裸 PCM。
+    private static async Task<byte[]> FetchFullAsync(VoiceClip clip, string text)
+    {
+        var payload = JsonSerializer.Serialize(new { input = text, speed = clip.Speed });
+        using var request = new HttpRequestMessage(HttpMethod.Post, FullUrl) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+        using var response = await Http.SendAsync(request, clip.Cancellation).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) throw new IOException("TTS HTTP " + (int)response.StatusCode);
+        if (response.Headers.TryGetValues("X-Sample-Rate", out var rates) && long.TryParse(rates.FirstOrDefault(), out var got) && got != VoiceClip.SampleRate)
+            throw new IOException("TTS 返回的采样率不是 32000：" + got);
+        byte[] bytes = await response.Content.ReadAsByteArrayAsync(clip.Cancellation).ConfigureAwait(false);
+        if (bytes.Length < 2) throw new IOException("TTS 返回了空音频");
+        return bytes;
+    }
+
+    private static int PeakOf(byte[] bytes)
+    {
+        int peak = 0;
+        for (int i = 0; i + 1 < bytes.Length; i += 2)
+        {
+            int v = Math.Abs((int)(short)(bytes[i] | (bytes[i + 1] << 8)));
+            if (v > peak) peak = v;
+        }
+        return peak;
+    }
+
+    // 整句高质量合成按这一段自己的峰值归一到 0.90（和老版 WAV 一样），再交给同一个播放器。
+    private static double GainOf(int peak) => peak > 300 ? Math.Min(8.0, 0.90 * 32768.0 / peak) : 3.5;
+
+    // 气声小素材已经在生成时归一化过，直接按 1.0 追加；后面留 0.14 秒气口再进正文。
+    private static void AppendPrelude(VoiceClip clip, byte[]? emote)
+    {
+        if (emote == null || emote.Length < 2) return;
+        clip.Append(emote, 0, emote.Length & ~1, 1.0);
+        int gap = (int)(VoiceClip.SampleRate * 0.14) * 2;
+        clip.Append(new byte[gap], 0, gap, 1.0);
+    }
+
+    // 单段整句高质量合成（短句、以及 9–16 字不用再切的句子）。
+    private static async Task PumpFullAsync(VoiceClip clip, byte[]? emote = null)
     {
         var clock = Stopwatch.StartNew();
         try
         {
-            var payload = JsonSerializer.Serialize(new { input = clip.Text, speed = clip.Speed });
-            using var request = new HttpRequestMessage(HttpMethod.Post, FullUrl) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
-            using var response = await Http.SendAsync(request, clip.Cancellation).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) throw new IOException("TTS HTTP " + (int)response.StatusCode);
-            if (response.Headers.TryGetValues("X-Sample-Rate", out var rates) && long.TryParse(rates.FirstOrDefault(), out var got) && got != VoiceClip.SampleRate)
-                throw new IOException("TTS 返回的采样率不是 32000：" + got);
-            byte[] bytes = await response.Content.ReadAsByteArrayAsync(clip.Cancellation).ConfigureAwait(false);
-            if (bytes.Length < 2) throw new IOException("TTS 返回了空音频");
-            int peak = 0;
-            for (int i = 0; i + 1 < bytes.Length; i += 2)
-            {
-                int v = Math.Abs((int)(short)(bytes[i] | (bytes[i + 1] << 8)));
-                if (v > peak) peak = v;
-            }
-            double gain = peak > 300 ? Math.Min(8.0, 0.90 * 32768.0 / peak) : 3.5;
+            AppendPrelude(clip, emote);
+            byte[] bytes = await FetchFullAsync(clip, clip.Text).ConfigureAwait(false);
+            int peak = PeakOf(bytes);
+            double gain = GainOf(peak);
             double firstAt = clock.Elapsed.TotalSeconds;
             clip.Append(bytes, 0, bytes.Length & ~1, gain);
             clip.Complete();
@@ -563,7 +597,58 @@ internal static class TtsVoice
         }
         catch (Exception error)
         {
+            if (clip.Count > 0) clip.Complete(); else clip.Fail();
+            if (Interlocked.Exchange(ref warned, 1) == 0) Places.Log("语音合成不可用（只出字）：" + error.Message);
+        }
+    }
+
+    // 长句分句高质量：逐段请求 /v1/audio/full，每段一到就追加进同一个 VoiceClip。
+    // 第一段到就开始播；循环立刻接着算下一段，这就是预取。取消/打断沿用 clip.Cancellation。
+    private static async Task PumpPartsAsync(VoiceClip clip, List<string> parts, byte[]? emote = null)
+    {
+        var clock = Stopwatch.StartNew();
+        double firstAt = 0;
+        int done = 0;
+        try
+        {
+            AppendPrelude(clip, emote);
+            if (clip.Count > 0) firstAt = clock.Elapsed.TotalSeconds; // 气声已经先出声
+            for (int i = 0; i < parts.Count; i++)
+            {
+                byte[] bytes;
+                try { bytes = await FetchFullAsync(clip, parts[i]).ConfigureAwait(false); }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception error)
+                {
+                    if (i == 0)
+                    {
+                        // 第一段都没出来：退回原来的流式整句，保住低延迟和「至少有声音」。
+                        Places.Log("语音：分句高质量第一段没成，回退流式：" + error.Message);
+                        await PumpAsync(clip).ConfigureAwait(false);
+                        return;
+                    }
+                    // 后面某段失败：已算好的前缀照样播完，不把整句卡死。
+                    Places.Log($"语音：分句高质量第 {i + 1}/{parts.Count} 段没成，只播已算好的 {done} 段：" + error.Message);
+                    clip.Complete();
+                    if (clip.Succeeded) Places.Log($"语音：分句高质量只念了前半截 {clip.Text.Length} 字 / {clip.TimingSeconds:0.0}s（{done}/{parts.Count} 段）");
+                    return;
+                }
+                int peak = PeakOf(bytes);
+                if (clip.Append(bytes, 0, bytes.Length & ~1, GainOf(peak)) && firstAt == 0) firstAt = clock.Elapsed.TotalSeconds;
+                done++;
+            }
+            clip.Complete();
+            Interlocked.Exchange(ref warned, 0);
+            if (clip.Succeeded) Places.Log($"语音：分句高质量合成好了 {clip.Text.Length} 字 / {clip.TimingSeconds:0.0}s（{parts.Count} 段，第一声 {firstAt:0.00}s，生成完 {clock.Elapsed.TotalSeconds:0.00}s）");
+            else Places.Log("语音：分句高质量合成没有拿到音频（只出字）");
+        }
+        catch (OperationCanceledException)
+        {
             clip.Fail();
+        }
+        catch (Exception error)
+        {
+            if (clip.Count > 0) clip.Complete(); else clip.Fail();
             if (Interlocked.Exchange(ref warned, 1) == 0) Places.Log("语音合成不可用（只出字）：" + error.Message);
         }
     }

@@ -145,7 +145,7 @@ internal sealed partial class PetWindow : Window
         mutterSpeech = new Speech(mutter) { Seconds = -1 }; // 停留由嘀咕/小剧场/事件自己控制，Speech 不自动收
         body = new Body(Send);
         updates = new Updates(Places.Root, Places.Log);
-        behavior = new Behavior(Send, () => [.. settings.Outfit, .. body.Overlays], new Random()) { HandBusy = () => body.HandUp, Ended = body.Restore, IdleStarted = name => OnIdleStarted(name), TextIdle = text => PlayTextIdle(text), TextIdleMoods = textCues.Keys.ToArray(), SkitIdle = name => PlaySkit(name), SkitIdleMoods = skits.Keys.ToArray(),
+        behavior = new Behavior(Send, () => [.. EffectiveOutfit, .. body.Overlays], new Random()) { HandBusy = () => body.HandUp, Ended = body.Restore, IdleStarted = name => OnIdleStarted(name), TextIdle = text => PlayTextIdle(text), TextIdleMoods = textCues.Keys.ToArray(), SkitIdle = name => PlaySkit(name), SkitIdleMoods = skits.Keys.ToArray(),
             TextWeight = (name, local) => WeightOf(textConds, name, local), SkitWeightOf = (name, local) => WeightOf(skitConds, name, local),
             ChimeTexts = ChimeNow, ChimeBlocked = () => MutterBlocked || textIdleActive, Smitten = () => affection.Level >= Affection.Levels.Length,
             MoodWeight = name => mood.IdlePull(name) }; // 心情底色：开心更爱哼歌、低落更爱叹气（2026-12-26 傍晚）
@@ -254,7 +254,7 @@ internal sealed partial class PetWindow : Window
         var dpi = VisualTreeHelper.GetDpi(this);
         var scale = dpi.DpiScaleX * Recorder.Boost; // 宽高用同一系数，保证渲染画面比例始终与窗口一致（不会变形）；录制 supersample 时按几倍出图
         Recorder.Expect((int)(Width * scale), (int)(Height * scale));
-        started.Start(model, Shape, settings.Outfit, (int)(Width * scale), (int)(Height * scale), settings.Fps, settings.TexScale);
+        started.Start(model, Shape, EffectiveOutfit, (int)(Width * scale), (int)(Height * scale), settings.Fps, settings.TexScale);
         body.Forget(); silent = null; relaxAt = null;
         behavior.Resume(DateTime.UtcNow, settings.IdleSeconds);
         timer.Start();
@@ -514,6 +514,7 @@ internal sealed partial class PetWindow : Window
     // 出场：窗口显出来、渲染恢复。返回是不是真的从收起状态出来的（本来就在就是 false）。
     private bool Wake(bool greet = false)
     {
+        if (Sleeping) WakeFromSleep("缘叫我", false, DateTime.UtcNow);
         hideToken++; // 正在收起的话，作废
         if (hiding) { hiding = false; image.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(200))); }
         if (!standby) return false;
@@ -689,14 +690,15 @@ internal sealed partial class PetWindow : Window
     // 戴上临时道具：只戴她现在没戴的；眼镜不叠（主人戴着的、读东西时戴的都算）。seconds 后自动摘。
     private void PutOn(IEnumerable<string> labels, double seconds)
     {
+        var wornNow = EffectiveOutfit;
         foreach (var label in labels)
         {
             var expression = Outfit.Accessories.FirstOrDefault(item => item.Label == label || item.Expression == label).Expression;
-            if (expression == null || settings.Outfit.Contains(expression) || tempProps.Contains(expression)) continue;
+            if (expression == null || wornNow.Contains(expression) || tempProps.Contains(expression)) continue;
             if (expression is "黑框眼镜" or "单片眼镜")
             {
                 bool glassesOn = behavior.GlassesOnForWork || tempProps.Contains("黑框眼镜") || tempProps.Contains("单片眼镜")
-                    || settings.Outfit.Contains("黑框眼镜") || settings.Outfit.Contains("单片眼镜");
+                    || wornNow.Contains("黑框眼镜") || wornNow.Contains("单片眼镜");
                 if (glassesOn) continue;
             }
             tempProps.Add(expression);
@@ -709,8 +711,9 @@ internal sealed partial class PetWindow : Window
     private void TakeOffProps()
     {
         if (tempProps.Count == 0) return;
+        var wornNow = EffectiveOutfit;
         foreach (var expression in tempProps)
-            if (!settings.Outfit.Contains(expression)) Send($"exp {expression} 0");
+            if (!wornNow.Contains(expression)) Send($"exp {expression} 0");
         tempProps.Clear();
     }
 
@@ -819,7 +822,7 @@ internal sealed partial class PetWindow : Window
 
     // 嘀咕现在能不能出来：她在说话、放语音、做哄睡演出，或刚说完不久，都不行。
     private bool MutterBlocked =>
-        exiting || speech.IsSaying || silent != null || coaxAutoReturn || textIdleActive || DateTime.UtcNow < mutterQuietUntil || (panelHold && body.Posing);
+        exiting || Sleeping || speech.IsSaying || silent != null || coaxAutoReturn || textIdleActive || DateTime.UtcNow < mutterQuietUntil || (panelHold && body.Posing);
 
     // 她要开口了：正在演的嘀咕/小剧场马上收起，在途的作废，临时道具摘掉，说话的优先权给她。
     private void YieldMutter()
@@ -908,6 +911,7 @@ internal sealed partial class PetWindow : Window
         HoverTick();
         BondTick();
         AlarmTick();
+        RestTick(DateTime.UtcNow); // 累了会自己睡（2026-12-26 夜）：夜里低精神/困意够了自己睡，早上自己醒
         UpdateFilm();
         speech.Tick();
         mutterSpeech.Tick();
@@ -1025,6 +1029,7 @@ internal sealed partial class PetWindow : Window
     private void Down(object sender, MouseButtonEventArgs e)
     {
         if (exiting || e.ChangedButton != MouseButton.Left) return;
+        if (Sleeping) WakeFromSleep("缘碰了碰我", false, DateTime.UtcNow);
         e.Handled = true;
         RaiseIfCovered();
         dragging = true; dragged = false;
@@ -1061,7 +1066,7 @@ internal sealed partial class PetWindow : Window
         // The window also gets clicks on her faint edges, which count as missing her.
         var at = e.GetPosition(this);
         if (VisualTreeHelper.HitTest(image, at) == null) return;
-        var zone = Behavior.Zone(Shape.Id, at.X / Width, at.Y / Height, settings.Outfit);
+        var zone = Behavior.Zone(Shape.Id, at.X / Width, at.Y / Height, EffectiveOutfit);
         YieldMutter(); // 点她时嘀咕/小剧场让位，别跟触碰台词抢气泡
         behavior.Click(zone, DateTime.UtcNow, at.X / Width < .5 ? 1 : -1);
         BondTouched(behavior.Showing);
@@ -1201,7 +1206,7 @@ internal sealed partial class PetWindow : Window
             if (plain.Length > 0)
             {
                 var tone = VoiceTone(text);
-                clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy);
+                clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy, text);
             }
         }
         if (token.IsCancellationRequested) { clip?.Cancel(); return Task.CompletedTask; }
@@ -1222,7 +1227,7 @@ internal sealed partial class PetWindow : Window
             if (plain.Length > 0)
             {
                 var tone = VoiceTone(text);
-                clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy);
+                clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy, text);
                 if (clip != null) mutterClip = clip;
             }
         }
@@ -1482,7 +1487,7 @@ internal sealed partial class PetWindow : Window
                     string spoken = Body.Strip(bubbles[i]).Trim();
                     if (spoken.Length == 0) continue;
                     var tone = VoiceTone(bubbles[i]);
-                    clips[i] = TtsVoice.Begin(spoken, previous, tone.Speed, tone.Energy);
+                    clips[i] = TtsVoice.Begin(spoken, previous, tone.Speed, tone.Energy, bubbles[i]);
                     previous = clips[i];
                 }
                 // A line each, in turn; the call returns once the first has begun, the rest wait their turn whoever asked.
@@ -1555,7 +1560,7 @@ internal sealed partial class PetWindow : Window
             // 自己的自由时光（2026-12-26 下午）：立刻自己找件小事做 / 翻自己的自由时光本。
             case "free_time_now":
                 var chosenKind = Tools.OptionalText(args, "kind");
-                if (chosenKind != null && !FreeTime.Kinds.Contains(chosenKind)) throw new ArgumentException("kind 只能是 poem 或 diary，不填就随机。");
+                if (chosenKind != null && !FreeTime.Kinds.Contains(chosenKind)) throw new ArgumentException("kind 只能是 " + string.Join(" / ", FreeTime.Kinds) + "，不填就随机。");
                 var freeWhy = StartFreeTime(chosenKind);
                 return Tools.Text(freeWhy == null ? new { started = true } : (object)new { started = false, reason = freeWhy });
             case "my_free_time":
@@ -1610,6 +1615,26 @@ internal sealed partial class PetWindow : Window
                 }
                 if (args.TryGetProperty("free_time", out var freeOn) && freeOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.FreeTime = freeOn.GetBoolean();
                 if (args.TryGetProperty("presence", out var presenceOn) && presenceOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.Presence = presenceOn.GetBoolean();
+                if (args.TryGetProperty("follow_ups", out var followUpsOn) && followUpsOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.FollowUps = followUpsOn.GetBoolean();
+                if (args.TryGetProperty("auto_outfit", out var autoOutfitOn) && autoOutfitOn.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    settings.AutoOutfit = autoOutfitOn.GetBoolean();
+                    if (!settings.AutoOutfit)
+                    {
+                        foreach (var item in settings.AutoLook.Where(item => !settings.Outfit.Contains(item)).ToArray()) Send($"exp {item} 0");
+                        settings.AutoLook = [];
+                        settings.AutoLookTier = "";
+                        behavior.UpdateGlasses();
+                    }
+                    else settings.AutoLookTier = ""; // 下次空闲时按现在的心情重新挑
+                    settings.Save();
+                }
+                if (args.TryGetProperty("auto_sleep", out var autoSleepOn) && autoSleepOn.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    settings.AutoSleep = autoSleepOn.GetBoolean();
+                    if (!settings.AutoSleep && Sleeping) WakeFromSleep("缘关掉了自主睡眠", false, DateTime.UtcNow);
+                    settings.Save();
+                }
                 if (args.TryGetProperty("game_mode", out var gameMode) && gameMode.ValueKind == JsonValueKind.String)
                 {
                     var mode = gameMode.GetString();
@@ -1696,6 +1721,12 @@ internal sealed partial class PetWindow : Window
                 return FocusCommand(Tools.RequiredText(args, "action", 10));
             case "remember": case "recall": case "forget": // 记忆小本本（本机加，2026-11-08）
                 return MemoryCommand(name, args);
+            case "my_memory_atlas": // 小本本归拢成一张只读地图（2026-12-26 夜）
+                return MemoryAtlasCommand(args);
+            case "treasure_add": case "treasure_list": case "treasure_open": // 百宝箱（2026-12-26 夜）
+                return TreasureCommand(name, args);
+            case "look_screen": // 他叫我时再凑过去看一眼（2026-12-26 夜）
+                return LookScreenCommand(args);
             case "event": // Claude Code hooks 等外面的事件（本机加）：收着不叫她出场，演不演由 events.txt 和她当下忙不忙决定
                 return Event(args);
             case "panel":
@@ -1844,17 +1875,27 @@ internal sealed partial class PetWindow : Window
 
     private void Dress(string expression, bool worn)
     {
-        settings.Outfit = worn ? settings.Outfit.Append(expression).Distinct().ToArray() : settings.Outfit.Where(item => item != expression).ToArray();
+        if (worn)
+        {
+            settings.Outfit = settings.Outfit.Append(expression).Distinct().ToArray();
+            settings.AutoLook = settings.AutoLook.Where(item => item != expression).ToArray(); // 缘手动穿上了，就从自动层收归手动
+        }
+        else
+        {
+            settings.Outfit = settings.Outfit.Where(item => item != expression).ToArray();
+            // 手动摘下也压住自动层；AutoLookTier 不变，同一档心情不会再自己戴回去。
+            settings.AutoLook = settings.AutoLook.Where(item => item != expression).ToArray();
+        }
         Send($"exp {expression} {(worn ? 1 : 0)}");
         behavior.UpdateGlasses();
         settings.Save();
     }
 
-    private string[] Wearing() => Outfit.Clothes.Concat(Outfit.Accessories).Where(item => settings.Outfit.Contains(item.Expression)).Select(item => item.Label).ToArray();
+    private string[] Wearing() => Outfit.Clothes.Concat(Outfit.Accessories).Where(item => EffectiveOutfit.Contains(item.Expression)).Select(item => item.Label).ToArray();
 
     private object State() => new
     {
-        shape = settings.Shape, shapeLabel = Shape.Label, wearing = Wearing(), fps = settings.Fps, scale = settings.Scale, tex_scale = settings.TexScale, bubble_scale = settings.BubbleScale, bubble_seconds = settings.BubbleSeconds,
+        shape = settings.Shape, shapeLabel = Shape.Label, wearing = Wearing(), manual_wearing = ManualWearing(), auto_wearing = AutoWearing(), fps = settings.Fps, scale = settings.Scale, tex_scale = settings.TexScale, bubble_scale = settings.BubbleScale, bubble_seconds = settings.BubbleSeconds,
         hide_on_fullscreen = settings.HideOnFullscreen, hidden_for_fullscreen = hiddenForFullscreen && !standby, hidden = standby, start_hidden = settings.StartHidden, keep_on_screen = settings.KeepOnScreen, follow_mouse = settings.FollowMouse, taskbar_cover = settings.TaskbarCover,
         check_updates = settings.CheckUpdates, music_dance = settings.MusicDance, dance_music_apps = settings.DanceMusicApps, dance_browser = settings.DanceBrowser, dance_strength = settings.DanceStrength, coax_sleep = settings.CoaxSleep, coax_lunch = settings.CoaxLunch, sleep_at = settings.SleepAt, lunch_at = settings.LunchAt, birthday = settings.Birthday,
         update = updates.Latest is { } found ? new { current = found.Current, latest = found.Latest, behind = found.Behind, changes = found.Changes, guide = found.Guide } : null,
@@ -1866,9 +1907,11 @@ internal sealed partial class PetWindow : Window
         links = new { qq = QqState() }, // 联动（2026-12-26 晚）：QQ 群有人叫她时桌宠会应一声
         game_mode = new { mode = settings.GameMode, active = GameModeActive }, // 游戏模式（2026-12-26 下午）：耳朵看到 active 就不收音、不识别
         presence = PresenceState(), // 存在感（2026-12-26 下午）：缘在不在（锁屏/长时间空闲算走开）、空闲几秒；回来会招呼
+        sleeping = Rest.Asleep, sleep = RestInfo(), // 累了会自己睡（2026-12-26 夜）：睡没睡、从几点、困意、开关
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
-        affection = AffectionState(), mood = MoodInfo(), focus = FocusState(), memory = MemoryState(), // 亲密度、心情底色、番茄钟、记忆条数
+        affection = AffectionState(), mood = MoodInfo(), focus = FocusState(), memory = MemoryState(), treasure = TreasureState(), // 亲密度、心情底色、番茄钟、记忆条数、百宝箱
+        follow_up = FollowUpInfo(DateTime.UtcNow),
     };
 
     [StructLayout(LayoutKind.Sequential)]

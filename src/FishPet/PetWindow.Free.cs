@@ -18,6 +18,7 @@ internal sealed partial class PetWindow
     private FreeTime.State freeBook = new();
     private static string FreeStateFile => Path.Combine(Places.Cache, "freetime.json");
     private static string FreeJournalFile => Path.Combine(Places.Cache, "freetime-journal.md");
+    private static string FreeDoodleDir => Path.Combine(Places.Cache, "freetime-doodles");
 
     private void LoadFreeBook()
     {
@@ -36,7 +37,7 @@ internal sealed partial class PetWindow
     // 由 DeskTick 每两秒看一眼：该不该自己找点事做。
     private void FreeTick(DateTime nowUtc)
     {
-        if (!settings.FreeTime || test || exiting || freeRunning) return;
+        if (!settings.FreeTime || test || exiting || freeRunning || followUpRunning) return;
         if (nowUtc < nextFreeAt) return;
         if (standby || hiding || hiddenForFullscreen || !ready) return;
         if (FocusWork || behavior.DoNotDisturb || alarmBusy) return;
@@ -58,7 +59,8 @@ internal sealed partial class PetWindow
         if (standby || hiding || hiddenForFullscreen || !ready) return "她现在没露面";
         if (speech.IsSaying || silent != null) return "她正在说话";
         var picked = kind ?? FreeTime.Kinds[random.Next(FreeTime.Kinds.Length)];
-        if (picked is not ("poem" or "diary")) return "kind 只能是 poem 或 diary";
+        if (!FreeTime.Kinds.Contains(picked)) return "kind 只能是 " + string.Join(" / ", FreeTime.Kinds) + "，不填就随机";
+        YieldMutter(); // 手动叫她现在来一件时，先把正在冒的嘀咕/表情收干净，别留下过期的 textIdleActive
         freeRunning = true;
         nextFreeAt = DateTime.UtcNow.AddMinutes(FreeTime.FreeEveryMinutes);
         int token = ++mutterToken;
@@ -74,9 +76,18 @@ internal sealed partial class PetWindow
             var label = FreeTime.Label(kind);
             Places.Log($"自由时间：开始（{label}）");
             string? made = null;
-            if (!string.IsNullOrWhiteSpace(settings.LlmApiKey))
+            string? doodlePath = null;
+            var stamp = DateTime.Now;
+            if (kind == "doodle")
             {
-                try { made = await FreeTime.Write(Http, settings.LlmBaseUrl, settings.LlmApiKey, settings.LlmModel, kind, DateTime.Now); }
+                // 小画不求模型：自己用几根歪线画，不花积分；画完收进百宝箱，配一句自己的话。
+                int doodleSeed = random.Next();
+                doodlePath = Doodle.Save(FreeDoodleDir, stamp, doodleSeed);
+                made = FreeTime.Fallback("doodle", random, Doodle.Motif(doodleSeed));
+            }
+            else if (!string.IsNullOrWhiteSpace(settings.LlmApiKey))
+            {
+                try { made = await FreeTime.Write(Http, settings.LlmBaseUrl, settings.LlmApiKey, settings.LlmModel, kind, stamp); }
                 catch (Exception error) { Places.Log("自由时间：模型没写成：" + error.Message); }
             }
             // 等词的这段时间里缘叫她说话了（YieldMutter 会换 token）：只当没干成，安静让位。
@@ -92,7 +103,15 @@ internal sealed partial class PetWindow
                 Kind = kind,
                 Text = string.Join("\n", lines),
                 Tell = FreeTime.Tell(kind, plain, random),
+                Image = doodlePath,
             };
+            // 信和小画是留给以后的：顺手收进百宝箱。写不进去也不耽误把这次自由时间过完。
+            try
+            {
+                if (kind == "letter") Treasure.AddText("letter", "给未来的信 · " + stamp.ToString("MM-dd"), plain, "自由时光里写给未来的自己", "freetime:" + entry.At, ["自由时光", "信"], stamp);
+                if (kind == "doodle" && doodlePath != null) Treasure.AddPhoto(doodlePath, "自由时光里的小画 · " + stamp.ToString("MM-dd"), plain, ["自由时光", "小画"], stamp);
+            }
+            catch (Exception error) { Places.Log("自由时间：收进百宝箱没成：" + error.Message); }
             FreeTime.Record(FreeJournalFile, entry);
             FreeTime.Remember(entry); // 也记进共享的记忆收件箱（platform=pet）：QQ 那边和记忆卡里也读得到
             freeBook.Last = entry;

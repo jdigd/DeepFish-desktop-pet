@@ -64,6 +64,8 @@ internal sealed partial class PetWindow
         if (now < nextDeskCheck) return;
         nextDeskCheck = now.AddSeconds(2);
         LinksTick(now); // 联动（2026-12-26 晚）：看一眼 DSH 的自由钟和 QQ 那边的呼唤
+        FollowUpTick(now); // 惦记（2026-12-26 夜）：到点的小事自己开口提，先于可选的小日子
+        AutoOutfitTick(now.ToLocalTime()); // 按心情挑自己的样子（2026-12-26 夜）：只在空闲、档位真的变了才换
         FreeTick(now); // 自己的自由时光（2026-12-26 下午）：缘好久没理她时，她自己找件小事做
         // 小习惯：看缘在干活的应用上忙够 20 秒，自己戴上眼镜；他切走（去看别的）就摘下来。不抢用户用 dress 戴的眼镜。
         var wantGlasses = FrontWindow.WorkSeconds >= 20;

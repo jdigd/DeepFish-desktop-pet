@@ -53,6 +53,8 @@ internal static class MemoryView
         if (item.Source == "guess") notes.Add("她猜的");
         if (item.Slot != null) notes.Add(item.Slot);
         if (item.Importance >= 2) notes.Add(item.Importance >= 3 ? "很重要" : "重要");
+        if (item.Follow is { } follow && follow.On.Length > 0)
+            notes.Add((follow.Done ? "已经提过 " : "惦记着 ") + follow.On + (follow.Ask.Length > 0 && !follow.Done ? "：" + follow.Ask : ""));
         notes.Add("记于 " + DateTimeOffset.FromUnixTimeSeconds(item.CreatedAt).LocalDateTime.ToString("yyyy-MM-dd"));
         notes.Add("`" + item.Id + "`");
         return "- " + (item.Date != null ? item.Date + "　" : "") + item.Content + " · " + string.Join(" · ", notes);
