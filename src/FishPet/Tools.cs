@@ -78,9 +78,9 @@ internal static class Tools
         Tool("focus", "番茄钟、专注陪伴：用户说要专注、学习、陪他认真一会儿时用。action：start 开始专注 25 分钟（你会戴上眼镜，只做安静的小动作，不嘀咕、不演小剧场），" +
             "到点会响一声提示音、伸个懒腰叫他休息，休息 5 分钟后再响一声问他继续不继续；stop 提前结束。专注时别用 say 打扰他，除非他先找你。",
             """{"action":{"type":"string","enum":["start","stop"]}}""", ["action"]),
-        Tool("remember", "记进小本本（Claude、DSH 共用）。只记老大自己的、以后用得上的事，一句话≤40字；不记工作细节、闲聊、密码。日程、纪念日要带 date（纪念日可只写 05-20）；slot 同类只留最新（如 偏好·饮料）；source guess 是你猜的。",
+        Tool("remember", "记进小本本（Claude、DSH 共用）。只记缘自己的、以后用得上的事，一句话≤40字；不记工作细节、闲聊、密码。日程、纪念日要带 date（纪念日可只写 05-20）；slot 同类只留最新（如 偏好·饮料）；source guess 是你猜的。",
             """{"content":{"type":"string"},"category":{"type":"string","enum":["偏好","事实","日程","纪念日"]},"date":{"type":"string"},"slot":{"type":"string"},"importance":{"type":"integer","minimum":1,"maximum":3},"source":{"type":"string","enum":["said","guess"]}}""", ["content"]),
-        Tool("recall", "查小本本：和老大本人有关时才查，一轮最多一次。query 关键词；archive 为 true 连以前的也查。",
+        Tool("recall", "查小本本：和缘本人有关时才查，一轮最多一次。query 关键词；archive 为 true 连以前的也查。",
             """{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":10},"archive":{"type":"boolean"}}""", []),
         Tool("forget", "记错时用：只给 id 是删掉；给 content 是改正；source said 是确认猜对了。id 从 recall 来。",
             """{"id":{"type":"string"},"content":{"type":"string"},"source":{"type":"string","enum":["said","guess"]}}""", ["id"]),
