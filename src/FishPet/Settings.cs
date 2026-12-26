@@ -69,6 +69,9 @@ internal sealed class Settings
     // 语音（2026-12-26 深夜）：整具身体的台词都用本机同一副嗓子念。总开关关掉就全部只出气泡；音量 0–1。
     public bool VoiceEnabled { get; set; } = true;
     public double VoiceVolume { get; set; } = 1.0;
+    // 自己的自由时光（2026-12-26 下午）：缘好一阵没理她时，她自己念首小诗或写两笔日记，下次讲话时讲给缘听。
+    // 用当前模型现写，会花一点 token；关掉就只是待机小动作和嘀咕。
+    public bool FreeTime { get; set; } = true;
     // 第一次真正出场的欢迎说过没有（Welcome.cs、welcome.txt）。默认 true：已经有 settings.json 的老用户不补说；
     // 只有全新安装（没有 settings.json）才在 Load 里设成 false。
     public bool Welcomed { get; set; } = true;

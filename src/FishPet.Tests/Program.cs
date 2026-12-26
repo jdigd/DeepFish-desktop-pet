@@ -12,6 +12,7 @@ VerifyBond();
 VerifyMemory();
 VerifyMemoryView();
 VerifyAlarms();
+VerifyFreeTime();
 VerifyWelcome();
 VerifyDance();
 VerifyBeatTracker();
@@ -1100,4 +1101,44 @@ void VerifyBeatTracker()
         tracker.Reset();
         Check(double.IsNaN(tracker.Position(20)) && !tracker.Locked, "Reset 以后没有相位");
     }
+}
+
+// 自己的自由时光（2026-12-26 下午）：什么时候算她的自由时间、模型回来的一小段怎么收拾才念得出口、兜底台词她做得出来、自由时光本和状态存得进读得回。
+void VerifyFreeTime()
+{
+    Check(FreeTime.WindowOk(new DateTime(2026, 12, 26, 8, 0, 0)) && FreeTime.WindowOk(new DateTime(2026, 12, 26, 22, 59, 0))
+        && !FreeTime.WindowOk(new DateTime(2026, 12, 26, 7, 59, 0)) && !FreeTime.WindowOk(new DateTime(2026, 12, 26, 23, 0, 0)), "自由时间只在白天（8:00–23:00 前）");
+    var now = new DateTime(2026, 12, 26, 6, 0, 0, DateTimeKind.Utc);
+    Check(FreeTime.AloneEnough(now, now.AddMinutes(-10)) && !FreeTime.AloneEnough(now, now.AddMinutes(-9.5)) && !FreeTime.AloneEnough(now, now), "缘要满 10 分钟没理她，才算她自己待着");
+
+    var poem = FreeTime.Clean("```\n诗：\n〔歪头 微笑〕光爬到桌角\n2. 蹭了蹭我的尾巴\n“我假装没发现”\n```");
+    Check(poem == "〔歪头 微笑〕光爬到桌角\n蹭了蹭我的尾巴\n我假装没发现", "模型回来的小诗去掉围栏、标题、编号、引号：" + poem);
+    Check(FreeTime.Clean("") == null && FreeTime.Clean("嗯") == null && FreeTime.Clean(new string('啊', 200)) == null, "不能用回的就不收，走兜底");
+    Check(FreeTime.Split("甲\n\n 乙 ").SequenceEqual(["甲", "乙"]), "正文按行拆开");
+    Check(FreeTime.Tell("poem", Body.Strip(FreeTime.Fallback("poem", new Random(3))), new Random(1)) is { Length: > 10 } && FreeTime.Tell("diary", "今天很安静。", new Random(1)).Contains("今天很安静"), "回头讲给缘听的那一句有头有尾");
+    foreach (var kind in FreeTime.Kinds)
+    {
+        var fallback = FreeTime.Fallback(kind, new Random(3));
+        Check(Body.Unread(fallback).Count == 0, "兜底的" + FreeTime.Label(kind) + "她做得出来：" + fallback);
+        Check(Body.Strip(fallback).Length is >= 4 and <= 160, "兜底的" + FreeTime.Label(kind) + "长短合适");
+    }
+    Check(FreeTime.Prompt("poem", new DateTime(2026, 12, 26, 15, 2, 0)).Contains("15点2分") && FreeTime.Prompt("diary", new DateTime(2026, 12, 26, 15, 2, 0)).Contains("日记"), "给模型的信里写着现在的钟点和该写的那种");
+
+    var dir = Path.Combine(Path.GetTempPath(), "fishpet-freetime-test-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var journal = Path.Combine(dir, "freetime-journal.md");
+        var stateFile = Path.Combine(dir, "freetime.json");
+        var entry = new FreeTime.Entry { At = "2026-12-26 15:02", Kind = "poem", Text = "甲\n乙", Tell = "〔歪头 微笑〕对了，刚才没人理我：甲，乙。" };
+        FreeTime.Record(journal, entry);
+        FreeTime.Record(journal, new FreeTime.Entry { At = "2026-12-26 16:30", Kind = "diary", Text = "丙", Tell = "丁" });
+        var recent = FreeTime.Recent(journal, 1);
+        Check(recent.Length == 1 && recent[0].Contains("16:30") && recent[0].Contains("日记") && !recent[0].Contains("15:02"), "自由时光本留下每一笔，翻最近的就是最新的");
+        Check(FreeTime.Recent(Path.Combine(dir, "missing.md"), 3).Length == 0, "没有本子就是空的");
+        FreeTime.SaveState(stateFile, new FreeTime.State { Pending = entry, Last = entry });
+        var loaded = FreeTime.LoadState(stateFile);
+        Check(loaded.Pending?.Tell == entry.Tell && loaded.Last?.Kind == "poem", "状态存得进读得回");
+        Check(FreeTime.Fresh(entry, new DateTime(2026, 12, 26, 18, 0, 0)) && !FreeTime.Fresh(entry, new DateTime(2026, 12, 27, 0, 0, 0)), "没讲出去的小事只留几个小时");
+    }
+    finally { try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { } }
 }

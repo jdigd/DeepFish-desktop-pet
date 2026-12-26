@@ -146,6 +146,7 @@ internal sealed partial class PetWindow : Window
             TextWeight = (name, local) => WeightOf(textConds, name, local), SkitWeightOf = (name, local) => WeightOf(skitConds, name, local),
             ChimeTexts = ChimeNow, ChimeBlocked = () => MutterBlocked || textIdleActive, Smitten = () => affection.Level >= Affection.Levels.Length };
         LoadCareFile(); // 关心台词（2026-12-26）：在 behavior 建好之后才加，不进待机随机抽签
+        LoadFreeBook(); // 自己的自由时光（2026-12-26 下午）：上次没讲出去的那件小事
         ApplySize();
         Place();
         timer = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher);
@@ -1453,6 +1454,7 @@ internal sealed partial class PetWindow : Window
             case "say":
                 Wake(); // 收着时一开口就出场
                 YieldMutter(); // 说话优先：收起正在显示的嘀咕，等待排队的这段时间里也不再嘀咕
+                FreeSawUser(); // 缘在跟她说话了：自己的自由时间重新计时（FreeTime.cs）
                 var text = Tools.RequiredText(args, "text");
                 var bubbles = Line.Split(text);
                 voice.Stop(); // a new reply replaces whatever voice was still playing
@@ -1477,6 +1479,7 @@ internal sealed partial class PetWindow : Window
                     int at = i;
                     _ = InTurn(() => { if (!exiting) SayLine(bubbles[at], Line.CharactersPerSecond, clips[at]); return Task.CompletedTask; }, CancellationToken.None);
                 }
+                TellFreeTaleSoon(); // 回完这些话之后，再把刚才没人理时自己做的那件小事讲给缘听（不抢回话）
                 var note = Heard(bubbles);
                 // 兜底切过斜杠就说一声：不然模型下次照样写、永远不知道（本机加，2026-11-14）
                 if (Line.HasSlashBreak(text)) note += "这句里的“／”或“ / ”我按换行分成了几个气泡；下次一句一行，直接换行，别写斜杠。";
@@ -1521,6 +1524,15 @@ internal sealed partial class PetWindow : Window
             case "night_summary":
                 _ = RingSummary();
                 return Tools.Text(new { ok = true, at = settings.SummaryAt });
+            // 自己的自由时光（2026-12-26 下午）：立刻自己找件小事做 / 翻自己的自由时光本。
+            case "free_time_now":
+                var chosenKind = Tools.OptionalText(args, "kind");
+                if (chosenKind != null && !FreeTime.Kinds.Contains(chosenKind)) throw new ArgumentException("kind 只能是 poem 或 diary，不填就随机。");
+                var freeWhy = StartFreeTime(chosenKind);
+                return Tools.Text(freeWhy == null ? new { started = true } : (object)new { started = false, reason = freeWhy });
+            case "my_free_time":
+                int freeLimit = args.TryGetProperty("limit", out var freeLimitValue) && freeLimitValue.TryGetInt32(out var freeLimitNumber) ? Math.Clamp(freeLimitNumber, 1, 10) : 3;
+                return Tools.Text(new { free_time = FreeTimeState(), recent = FreeTime.Recent(FreeJournalFile, freeLimit) });
             // 托盘底部的「检查更新」按钮走这里（用户 2026-11-12 要的）：不进 MCP 工具表，只给本机控制台用。
             case "check_update":
                 var checkedNow = await updates.Check();
@@ -1568,6 +1580,7 @@ internal sealed partial class PetWindow : Window
                     settings.VoiceVolume = Math.Clamp(double.IsFinite(level) ? level : 1.0, 0, 1);
                     TtsVoice.Volume = settings.VoiceVolume;
                 }
+                if (args.TryGetProperty("free_time", out var freeOn) && freeOn.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.FreeTime = freeOn.GetBoolean();
                 if (args.TryGetProperty("start_hidden", out var startHidden) && startHidden.ValueKind is JsonValueKind.True or JsonValueKind.False) settings.StartHidden = startHidden.GetBoolean();
                 if (args.TryGetProperty("keep_on_screen", out var keepOn) && keepOn.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -1813,6 +1826,7 @@ internal sealed partial class PetWindow : Window
         idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
         foreground = FrontWindow.Describe(), // 轻量桌面感知（本机加，2026-12-26）：前台窗口的进程名、标题、归类
         desk = new { hush = behavior.DoNotDisturb, workSeconds = FrontWindow.WorkSeconds, careAfterSeconds = CareAfterSeconds }, // 桌面感知的回应：现在安不安静、连着忙了多久
+        free_time = FreeTimeState(), // 自己的自由时光（2026-12-26 下午）：开关、在不在忙、最近一件、还没讲给缘听的那件
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
         affection = AffectionState(), focus = FocusState(), memory = MemoryState(), // 亲密度、番茄钟、记忆条数（本机加，2026-11-08）
