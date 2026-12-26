@@ -19,6 +19,7 @@
     <Compile Include="../FishPet/Events.cs" Link="Events.cs" />
     <Compile Include="../FishPet/Conditions.cs" Link="Conditions.cs" />
     <Compile Include="../FishPet/Affection.cs" Link="Affection.cs" />
+    <Compile Include="../FishPet/Mood.cs" Link="Mood.cs" />
     <Compile Include="../FishPet/Memory.cs" Link="Memory.cs" />
     <Compile Include="../FishPet/MemoryView.cs" Link="MemoryView.cs" />
     <Compile Include="../FishPet/Alarms.cs" Link="Alarms.cs" />

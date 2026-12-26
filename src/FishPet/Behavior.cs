@@ -221,6 +221,9 @@ internal sealed class Behavior
     internal Func<bool>? Smitten { get; set; }
     // 专注模式（番茄钟）：待机只做安静的小动作，不嘀咕、不演小剧场、不报时（本机加，2026-11-08）。
     internal bool Quiet { get; set; }
+    // 心情底色（本机加，2026-12-26 傍晚）：待机小动作按现在的心情调权重（100 = 平常，0 = 这次不抽它）。
+    // 只影响她一个人闲着时抽哪一个小动作；被碰、被点、被摆姿势都照旧。
+    internal Func<string, int>? MoodWeight { get; set; }
     // 轻量桌面感知（本机加，2026-12-26）：缘在看番、打游戏、开着全屏程序时，待机只做安静的小动作，
     // 不嘀咕、不报时、不演小剧场；和 Quiet（专注陪伴，连被碰的反应也收着）分开，被碰照常会应。
     internal bool DoNotDisturb { get; set; }
@@ -312,7 +315,8 @@ internal sealed class Behavior
         nextIdle = now.AddSeconds(intervalSeconds);
         // Never the same one twice in a row.
         int hour = local.Hour;
-        var actions = (hush ? QuietMoods : IdleMoods).Where(name => name != lastIdle).ToArray();
+        int Pull(string name) => IdleWeight(name, hour) * Math.Max(0, MoodWeight?.Invoke(name) ?? 100);
+        var actions = (hush ? QuietMoods : IdleMoods).Where(name => name != lastIdle && Pull(name) > 0).ToArray();
         // 三类（待机小动作 / 固定嘀咕 / 小剧场）先平分：从有内容的几类里等概率挑一类，再在这一类里挑一条。
         // （本机改，2026-11-06；原来是每条权重 1 混在一起抽，条数多的那类占大头。）
         // 类内：小动作夜里犯困的权重高；嘀咕、小剧场按条件加权（不符合条件的这次不抽）；类里一条都抽不了就不算这一类。
@@ -331,10 +335,10 @@ internal sealed class Behavior
         switch (chosen)
         {
             case 0:
-                int pick = random.Next(actions.Sum(name => IdleWeight(name, hour)));
+                int pick = random.Next(actions.Sum(Pull));
                 foreach (var name in actions)
                 {
-                    pick -= IdleWeight(name, hour);
+                    pick -= Pull(name);
                     if (pick >= 0) continue;
                     lastIdle = name;
                     Show(name, now, random.Next(2) == 0 ? 1 : -1);

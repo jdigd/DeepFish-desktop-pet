@@ -9,6 +9,7 @@ VerifyUpdateReminders();
 VerifyIdleSelfTalk();
 VerifyConditions();
 VerifyBond();
+MoodTests.Run(Check);
 VerifyMemory();
 VerifyMemoryView();
 VerifyAlarms();

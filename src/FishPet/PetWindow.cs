@@ -147,7 +147,8 @@ internal sealed partial class PetWindow : Window
         updates = new Updates(Places.Root, Places.Log);
         behavior = new Behavior(Send, () => [.. settings.Outfit, .. body.Overlays], new Random()) { HandBusy = () => body.HandUp, Ended = body.Restore, IdleStarted = name => OnIdleStarted(name), TextIdle = text => PlayTextIdle(text), TextIdleMoods = textCues.Keys.ToArray(), SkitIdle = name => PlaySkit(name), SkitIdleMoods = skits.Keys.ToArray(),
             TextWeight = (name, local) => WeightOf(textConds, name, local), SkitWeightOf = (name, local) => WeightOf(skitConds, name, local),
-            ChimeTexts = ChimeNow, ChimeBlocked = () => MutterBlocked || textIdleActive, Smitten = () => affection.Level >= Affection.Levels.Length };
+            ChimeTexts = ChimeNow, ChimeBlocked = () => MutterBlocked || textIdleActive, Smitten = () => affection.Level >= Affection.Levels.Length,
+            MoodWeight = name => mood.IdlePull(name) }; // 心情底色：开心更爱哼歌、低落更爱叹气（2026-12-26 傍晚）
         LoadCareFile(); // 关心台词（2026-12-26）：在 behavior 建好之后才加，不进待机随机抽签
         LoadFreeBook(); // 自己的自由时光（2026-12-26 下午）：上次没讲出去的那件小事
         ApplySize();
@@ -1183,6 +1184,13 @@ internal sealed partial class PetWindow : Window
         if (clip != null) voice.Play(clip);
     }
 
+    // 嗓子先按这句话的〔〕定快慢轻重（VoiceMood），再叠一点此刻心情的底色（MoodState.AdjustTone）。
+    private (double Speed, double Energy) VoiceTone(string text)
+    {
+        var tone = VoiceMood.Of(text);
+        return mood.AdjustTone(tone.Speed, tone.Energy);
+    }
+
     // 2026-12-26 深夜：整具身体都会说话。
     // 主气泡（欢迎、闹钟、哄睡、还没连上 Agent 的提示）没有预先合成好的 clip 时，现开一条流式语音，等第一块到了再开口。
     private Task SayLineVoicedAsync(string text, double charactersPerSecond = Line.CharactersPerSecond, CancellationToken token = default)
@@ -1193,7 +1201,7 @@ internal sealed partial class PetWindow : Window
             string plain = Body.Strip(text).Trim();
             if (plain.Length > 0)
             {
-                var tone = VoiceMood.Of(text);
+                var tone = VoiceTone(text);
                 clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy);
             }
         }
@@ -1214,7 +1222,7 @@ internal sealed partial class PetWindow : Window
             string plain = Body.Strip(text).Trim();
             if (plain.Length > 0)
             {
-                var tone = VoiceMood.Of(text);
+                var tone = VoiceTone(text);
                 clip = TtsVoice.Begin(plain, null, tone.Speed, tone.Energy);
                 if (clip != null) mutterClip = clip;
             }
@@ -1461,6 +1469,7 @@ internal sealed partial class PetWindow : Window
                 YieldMutter(); // 说话优先：收起正在显示的嘀咕，等待排队的这段时间里也不再嘀咕
                 FreeSawUser(); // 缘在跟她说话了：自己的自由时间重新计时（FreeTime.cs）
                 var text = Tools.RequiredText(args, "text");
+                MoodFeel(text); // 她说这话时的真切神情，也给心里的底色留一点余味（2026-12-26 傍晚）
                 var bubbles = Line.Split(text);
                 voice.Stop(); // a new reply replaces whatever voice was still playing
                 TtsVoice.StopAll();
@@ -1473,7 +1482,7 @@ internal sealed partial class PetWindow : Window
                 {
                     string spoken = Body.Strip(bubbles[i]).Trim();
                     if (spoken.Length == 0) continue;
-                    var tone = VoiceMood.Of(bubbles[i]);
+                    var tone = VoiceTone(bubbles[i]);
                     clips[i] = TtsVoice.Begin(spoken, previous, tone.Speed, tone.Energy);
                     previous = clips[i];
                 }
@@ -1859,7 +1868,7 @@ internal sealed partial class PetWindow : Window
         presence = PresenceState(), // 存在感（2026-12-26 下午）：缘在不在（锁屏/长时间空闲算走开）、空闲几秒；回来会招呼
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
         overlays = body.Overlays.Except(poseOverlays).ToArray(), raw = panelRaw.ToArray(), hand = body.HandUp, held = body.HeldWords.ToArray(), // 托盘控制台用：脸上开着哪些表情、原版表情、手举着没有
-        affection = AffectionState(), focus = FocusState(), memory = MemoryState(), // 亲密度、番茄钟、记忆条数（本机加，2026-11-08）
+        affection = AffectionState(), mood = MoodInfo(), focus = FocusState(), memory = MemoryState(), // 亲密度、心情底色、番茄钟、记忆条数
     };
 
     [StructLayout(LayoutKind.Sequential)]

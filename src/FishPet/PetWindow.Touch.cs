@@ -244,6 +244,7 @@ internal sealed partial class PetWindow
         Face(NoSets, []);
         YieldMutter();
         behavior.Show(mood, DateTime.UtcNow, force: true);
+        MoodNote(mood); // 长期摸头按摸的时长留在心上：失落/不舍/腻歪/融化各有不同（2026-12-26 傍晚）
         if (afterStrokeMelt)
         {
             afterStrokeMelt = false;

@@ -41,6 +41,18 @@ internal sealed partial class PetWindow
         "〔抬头 半睁 微笑〕这个点回来啦？快去洗洗睡吧，我都趴这儿等你等到犯困了。",
         "〔抬头 眯眼笑 慢眨眼〕你回来啦……都这么晚了，快歇着吧，我也快睁不开眼了。",
     ];
+    // 心情有来有往（本机加，2026-12-26 傍晚）：回来时的招呼也带着之前攒下的底色。
+    // 之前有点低落/委屈（valence ≤ -22）——不硬装元气；之前心里正高兴（valence ≥ 38）——高兴劲儿还没散。
+    private static readonly string[] GreetDown =
+    [
+        "〔抬头 半睁 微笑〕你回来啦……刚才心里有点闷，见到你就松了半口气。",
+        "〔看过来 八字眉 微笑〕回来了啊。我刚才蔫了一会儿，现在好点了。",
+    ];
+    private static readonly string[] GreetGlad =
+    [
+        "〔看过来 睁大 眯眼笑〕你回来啦！我这儿还留着刚才那点高兴劲儿呢。",
+        "〔抬头 晃头 笑眼〕回来啦——今天心里软乎乎的，看见你更高兴了。",
+    ];
 
     internal static bool JudgedAway(bool presenceEnabled, bool locked, long idleMs, bool immersive)
     {
@@ -48,9 +60,11 @@ internal sealed partial class PetWindow
         return locked || (idleMs >= AwayAfterMs && !immersive);
     }
 
-    private static string ChooseGreeting(TimeSpan awayFor, DateTime local, Random random)
+    internal static string ChooseGreeting(TimeSpan awayFor, DateTime local, Random random, double valence = 0)
     {
         if (local.Hour >= 23 || local.Hour < 6) return GreetLate[random.Next(GreetLate.Length)];
+        if (awayFor.TotalMinutes >= 15 && valence <= -22) return GreetDown[random.Next(GreetDown.Length)];
+        if (awayFor.TotalMinutes >= 15 && valence >= 38) return GreetGlad[random.Next(GreetGlad.Length)];
         if (awayFor.TotalMinutes < 15) return GreetShort[random.Next(GreetShort.Length)];
         if (awayFor.TotalMinutes < 90) return GreetMedium[random.Next(GreetMedium.Length)];
         return GreetLong[random.Next(GreetLong.Length)];
@@ -94,9 +108,11 @@ internal sealed partial class PetWindow
             var awayFor = now - presenceSince;
             FreeSawUser(); // 刚回来：自由时间重新计时，别一回来就自己念诗
             Places.Log($"存在感：缘回来了（离开了 {Spoken(awayFor)}）");
+            double carried = mood.Valence; // 她带着刚才那阵心情等他回来
+            MoodNote("见到你"); // 人回来了，心情也被托起来一点（一天有上限，不会靠反复离开刷）
             if (awayFor.TotalSeconds >= 5 && ready && !standby && !hiding && !exiting && !hiddenForFullscreen)
             {
-                greetPending = ChooseGreeting(awayFor, DateTime.Now, random);
+                greetPending = ChooseGreeting(awayFor, DateTime.Now, random, carried);
                 greetAt = now.AddSeconds(1.2);
             }
         }

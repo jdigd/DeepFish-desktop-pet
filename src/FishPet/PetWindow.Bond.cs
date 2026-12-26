@@ -14,6 +14,9 @@ internal sealed partial class PetWindow
 {
     private static string AffectionFile => Path.Combine(Places.Root, "affection.json");
     private readonly Affection affection = Affection.Load(AffectionFile);
+    // 心情有来有往（本机加，2026-12-26 傍晚）：会攒、会散、存在 mood.json 里，重启和换会话都还在。
+    private static string MoodFile => Path.Combine(Places.Root, "mood.json");
+    private readonly MoodState mood = MoodState.Load(MoodFile, DateTime.Now);
     private readonly FocusTimer focus = new();
     private readonly WorkStreak streak = new();
     private readonly MediaPlayer chimePlayer = new();
@@ -33,6 +36,44 @@ internal sealed partial class PetWindow
         if (test) return;
         affection.Apply(kind, DateTime.Now);
         affection.Save(AffectionFile);
+    }
+
+    // 心情：把一件事落在心上（规则、每日上限、自然衰减都在 MoodState 里），存盘并记一行方便查。
+    private void MoodNote(string kind)
+    {
+        if (test) return;
+        var change = mood.Apply(kind, DateTime.Now);
+        if (!change.Counted) return;
+        mood.Save(MoodFile);
+        Places.Log($"心情：{kind}（愉悦 {change.ValenceDelta:+0.0;-0.0;0}，精神 {change.EnergyDelta:+0.0;-0.0;0}）→ {change.Name}（{mood.Valence:0.0} / {mood.Energy:0.0}）");
+    }
+
+    // 她自己说话时的神情也留一点余味：从 say 的〔〕里读出最真切的那一种，落很轻的一笔。
+    private void MoodFeel(string text)
+    {
+        if (test) return;
+        if (MoodState.FeelOf(text) is { } kind) MoodNote(kind);
+    }
+
+    private void MoodSettle()
+    {
+        if (test) return;
+        mood.Settle(DateTime.Now);
+    }
+
+    private object MoodInfo()
+    {
+        mood.Settle(DateTime.Now);
+        return new
+        {
+            name = mood.Name,
+            valence = Math.Round(mood.Valence, 1),
+            energy = Math.Round(mood.Energy, 1),
+            baseline_energy = MoodState.HomeEnergy(DateTime.Now),
+            last = mood.LastKind,
+            last_at = mood.LastAt?.ToString("yyyy-MM-dd HH:mm"),
+            note = "valence 愉悦 -100…100，energy 精神 0…100；会随时间自然回到平常。待机小动作和嗓子的底色会跟着它走。",
+        };
     }
 
     // 摸头彩蛋（20 秒）：「融化」一天一次 +3；当天用过了就退回普通摸头 +1（还是 60 秒一次）。
@@ -55,9 +96,14 @@ internal sealed partial class PetWindow
         BondSeen();
         switch (reaction)
         {
-            case "摸头": BondGain("摸头"); break;
-            case "护裙": case "娇羞": case "娇羞前倾": case "娇羞抚胸": BondGain("戳裙子"); break;
-            case "挨打": BondGain("挨打"); break;
+            case "摸头": BondGain("摸头"); MoodNote("摸头"); break;
+            case "护裙": BondGain("戳裙子"); MoodNote("护裙"); break;
+            case "娇羞": case "娇羞前倾": case "娇羞抚胸": BondGain("戳裙子"); MoodNote("娇羞"); break;
+            case "挨打": BondGain("挨打"); MoodNote("挨打"); break;
+            case "戳脸": MoodNote("戳脸"); break;
+            case "开心": MoodNote("逗手"); break;
+            case "心虚": MoodNote("挠痒"); break;
+            case "震惊": MoodNote("拽尾巴"); break;
         }
     }
 
@@ -66,7 +112,7 @@ internal sealed partial class PetWindow
     {
         if (auto || test) return false;
         BondSeen();
-        if (name == "收到") BondGain("聊天");
+        if (name == "收到") { BondGain("聊天"); MoodNote("聊天"); }
         bool due = streak.Note(DateTime.UtcNow);
         return due && focus.Now == FocusTimer.Phase.None;
     }
@@ -88,6 +134,7 @@ internal sealed partial class PetWindow
     private void BondTick()
     {
         var now = DateTime.UtcNow;
+        MoodSettle();
         behavior.Quiet = focus.Now == FocusTimer.Phase.Work;
         PresenceTick(); // 存在感（2026-12-26 下午）：缘走开就安静、回来招呼一句
         // 轻量桌面感知（本机加，2026-12-26）：缘在看番/视频/打游戏/全屏时安静下来；正演到一半的嘀咕或小剧场也收起（正式说的话不打断）。
