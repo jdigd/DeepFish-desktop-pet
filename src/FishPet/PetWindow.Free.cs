@@ -41,6 +41,8 @@ internal sealed partial class PetWindow
         if (standby || hiding || hiddenForFullscreen || !ready) return;
         if (FocusWork || behavior.DoNotDisturb || alarmBusy) return;
         if (!FreeToTalk) return;
+        // 联动（2026-12-26 晚）：DSH 的自由钟快响或正响着，桌宠自己的自由时光让路，别两头同时开口。
+        if (ClockLink.Holding(ClockRings(nowUtc), nowUtc) != null) return;
         if (!FreeTime.AloneEnough(nowUtc, lastTogetherUtc)) return;
         if (!FreeTime.WindowOk(nowUtc.ToLocalTime())) return;
         nextFreeAt = nowUtc.AddMinutes(FreeTime.FreeEveryMinutes); // 先排好下一次，失败了也不刷屏
@@ -167,5 +169,6 @@ internal sealed partial class PetWindow
         last = freeBook.Last is { } last ? new { at = last.At, kind = last.Kind, text = last.Text } : null,
         pending = freeBook.Pending is { } pending ? new { at = pending.At, kind = pending.Kind, tell = pending.Tell } : null,
         journal = FreeJournalFile,
+        clock = ClockState(DateTime.UtcNow),
     };
 }

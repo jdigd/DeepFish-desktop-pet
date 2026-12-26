@@ -1862,7 +1862,8 @@ internal sealed partial class PetWindow : Window
         idle_seconds = settings.IdleSeconds, position = new { Left, Top }, saying = speech.IsSaying, speech_text = speech.Words, mutter_text = mutterSpeech.Words, singing = Singing, singingSync = singHasSync && singMouth != null, mouth = Math.Round(mouth, 3), voice = voice.Speaking, voice_held = voice.Held, voice_enabled = settings.VoiceEnabled, voice_volume = settings.VoiceVolume, reaction = behavior.Showing, trouble,
         foreground = FrontWindow.Describe(), // 轻量桌面感知（本机加，2026-12-26）：前台窗口的进程名、标题、归类
         desk = new { hush = behavior.DoNotDisturb, workSeconds = FrontWindow.WorkSeconds, careAfterSeconds = CareAfterSeconds }, // 桌面感知的回应：现在安不安静、连着忙了多久
-        free_time = FreeTimeState(), // 自己的自由时光（2026-12-26 下午）：开关、在不在忙、最近一件、还没讲给缘听的那件
+        free_time = FreeTimeState(), // 自己的自由时光（2026-12-26 下午）：开关、在不在忙、最近一件、还没讲给缘听的那件；clock 是 DSH 的自由钟
+        links = new { qq = QqState() }, // 联动（2026-12-26 晚）：QQ 群有人叫她时桌宠会应一声
         game_mode = new { mode = settings.GameMode, active = GameModeActive }, // 游戏模式（2026-12-26 下午）：耳朵看到 active 就不收音、不识别
         presence = PresenceState(), // 存在感（2026-12-26 下午）：缘在不在（锁屏/长时间空闲算走开）、空闲几秒；回来会招呼
         clothes = Outfit.Clothes.Select(item => item.Label).ToArray(), accessories = Outfit.Accessories.Select(item => item.Label).ToArray(),
