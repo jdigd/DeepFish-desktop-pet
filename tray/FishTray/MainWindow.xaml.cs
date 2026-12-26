@@ -25,11 +25,13 @@ public partial class MainWindow : Window
     private static readonly string[] QualityNames = ["流畅", "标准", "高清"];
     private static readonly string[] StrengthValues = ["soft", "normal", "strong"];
     private static readonly string[] StrengthNames = ["柔和", "标准", "激烈"];
+    private static readonly string[] GameModeValues = ["auto", "on", "off"];
+    private static readonly string[] GameModeNames = ["自动", "常开", "关闭"];
 
     private bool loading;
     private bool moved;
     private bool dressBuilt;
-    private Seg shapeSeg = null!, fpsSeg = null!, staySeg = null!, qualitySeg = null!, strengthSeg = null!;
+    private Seg shapeSeg = null!, fpsSeg = null!, staySeg = null!, qualitySeg = null!, strengthSeg = null!, gameSeg = null!;
     private readonly Dictionary<string, ToggleButton> chips = new();
     private readonly Dictionary<string, object> pending = new();
     private readonly Dictionary<string, DateTime> touched = new();
@@ -59,6 +61,7 @@ public partial class MainWindow : Window
         public bool Pin { get; set; }
         public bool More { get; set; }
         public bool Dance { get; set; } // “随音乐摇摆”那一行展开着没有
+        public bool Game { get; set; } // “游戏模式”那一行展开着没有
         public bool Sleep { get; set; } // “睡觉提醒”那一行展开着没有（默认折叠）
         public bool Lunch { get; set; } // “午饭提醒”那一行展开着没有（默认折叠）
         public bool Taskbar { get; set; } = true; // 在任务栏显示面板（默认开，2026-11-18 起）：开了任务栏上有个按钮，面板有最小化键；点 X 仍是收回小托盘
@@ -91,6 +94,8 @@ public partial class MainWindow : Window
         MoreToggle.IsChecked = ui.More; MorePanel.Visibility = ui.More ? Visibility.Visible : Visibility.Collapsed;
         DanceFold.IsChecked = ui.Dance; DancePanel.Visibility = ui.Dance ? Visibility.Visible : Visibility.Collapsed;
         DanceFold.Click += (_, _) => { ui.Dance = DanceFold.IsChecked == true; DancePanel.Visibility = ui.Dance ? Visibility.Visible : Visibility.Collapsed; ui.Save(); };
+        GameFold.IsChecked = ui.Game; GamePanel.Visibility = ui.Game ? Visibility.Visible : Visibility.Collapsed;
+        GameFold.Click += (_, _) => { ui.Game = GameFold.IsChecked == true; GamePanel.Visibility = ui.Game ? Visibility.Visible : Visibility.Collapsed; ui.Save(); };
         SleepFold.IsChecked = ui.Sleep; SleepPanel.Visibility = ui.Sleep ? Visibility.Visible : Visibility.Collapsed;
         SleepFold.Click += (_, _) => { ui.Sleep = SleepFold.IsChecked == true; SleepPanel.Visibility = ui.Sleep ? Visibility.Visible : Visibility.Collapsed; ui.Save(); };
         LunchFold.IsChecked = ui.Lunch; LunchPanel.Visibility = ui.Lunch ? Visibility.Visible : Visibility.Collapsed;
@@ -105,6 +110,8 @@ public partial class MainWindow : Window
         staySeg = MakeSeg(StayHost, StayNames, "stay", i => Queue("bubble_seconds", StayValues[i]));
         qualitySeg = MakeSeg(QualityHost, QualityNames, "quality", i => Queue("tex_scale", QualityValues[i]));
         strengthSeg = MakeSeg(StrengthHost, StrengthNames, "dance_strength", i => Queue("dance_strength", StrengthValues[i])); // 摇摆强度（2026-11-18）
+        gameSeg = MakeSeg(GameModeHost, GameModeNames, "game_mode", i => { Queue("game_mode", GameModeValues[i]); ShowGameTags(); });
+        ShowGameTags();
         BuildSections();
 
         flush.Tick += async (_, _) => await Flush();
@@ -232,10 +239,38 @@ public partial class MainWindow : Window
         finally { File.WriteAllLines(logPath, log, new UTF8Encoding(false)); }
     }
 
+    // 自检（--gametest）：只验“游戏模式”那组按钮——点一下真的改了桌宠的 game_mode，再改回原来的档
+    internal async Task GameModeSelfTest(string logPath)
+    {
+        var log = new List<string>();
+        void Check(string name, bool ok, string detail = "") => log.Add((ok ? "通过 " : "失败 ") + name + (detail.Length > 0 ? "  " + detail : ""));
+        string Mode(JsonElement s) => s.TryGetProperty("game_mode", out var gm) && gm.ValueKind == JsonValueKind.Object && gm.TryGetProperty("mode", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() ?? "" : "";
+        string ModeOf(JsonElement? s) => s is { } v ? Mode(v) : "?";
+        try
+        {
+            await Refresh();
+            var s0 = await Pet.Call("get_state");
+            if (s0 is not { } start) { log.Add("失败 连不上桌宠"); return; }
+            string gm0 = Mode(start);
+            Check("读到游戏模式", gm0.Length > 0, gm0);
+            int gi = gm0 == "auto" ? 1 : 0;
+            var pick = gameSeg.Buttons[gi]; pick.IsChecked = true; pick.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            await Task.Delay(1500);
+            var s1 = await Pet.Call("get_state");
+            Check("点「" + GameModeNames[gi] + "」生效", s1 is { } one && Mode(one) == GameModeValues[gi], "期望 " + GameModeValues[gi] + " 实际 " + ModeOf(s1));
+            var back = gameSeg.Buttons[Math.Max(0, Array.IndexOf(GameModeValues, gm0))]; back.IsChecked = true; back.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            await Task.Delay(1500);
+            var s2 = await Pet.Call("get_state");
+            Check("改回原来的档", s2 is { } two && Mode(two) == gm0, "期望 " + gm0 + " 实际 " + ModeOf(s2));
+        }
+        catch (Exception error) { log.Add("异常 " + error); }
+        finally { File.WriteAllLines(logPath, log, new UTF8Encoding(false)); }
+    }
+
     // 把面板渲染成一张 PNG（--shot 自检用）。more：展开“更多设置”；open：三块全展开；scroll：滚到最底
     internal void Snapshot(string path, bool more, bool open = false, bool scroll = false, string search = "")
     {
-        if (more) { MoreToggle.IsChecked = true; MorePanel.Visibility = Visibility.Visible; DanceFold.IsChecked = true; DancePanel.Visibility = Visibility.Visible; }
+        if (more) { MoreToggle.IsChecked = true; MorePanel.Visibility = Visibility.Visible; DanceFold.IsChecked = true; DancePanel.Visibility = Visibility.Visible; GameFold.IsChecked = true; GamePanel.Visibility = Visibility.Visible; }
         if (open) foreach (var view in sections) { view.Head.IsChecked = true; view.Body.Visibility = Visibility.Visible; }
         if (search.Length > 0) SearchBox.Text = search;
         UpdateLayout();
@@ -845,6 +880,17 @@ public partial class MainWindow : Window
         SetDanceTag("已关闭", !apps && !browser, lit: false, animate);
     }
 
+    // “游戏模式”右边的小字：自动 / 常开 / 关闭，跟着三档分段控件走
+    private void ShowGameTags()
+    {
+        int index = 0;
+        for (int i = 0; i < gameSeg.Buttons.Length; i++) if (gameSeg.Buttons[i].IsChecked == true) index = i;
+        bool animate = IsLoaded && danceTags.Count > 0;
+        SetDanceTag("game.auto", index == 0, lit: true, animate, GameTags, "自动");
+        SetDanceTag("game.on", index == 1, lit: true, animate, GameTags, "常开");
+        SetDanceTag("game.off", index == 2, lit: false, animate, GameTags, "已关闭");
+    }
+
     // host / text 不给就是“随音乐摇摆”那一排，字就是 name；提醒那两排用 name 当键、text 当显示的字（字会跟着滑块变）
     private void SetDanceTag(string name, bool on, bool lit, bool animate, Panel? host = null, string? text = null)
     {
@@ -1027,6 +1073,13 @@ public partial class MainWindow : Window
             if (Fresh("dance_music_apps")) SwDanceApps.IsChecked = B("music_dance") && B("dance_music_apps");
             if (Fresh("dance_browser")) SwDanceBrowser.IsChecked = B("music_dance") && B("dance_browser");
             ShowDanceTags();
+            if (Fresh("game_mode"))
+            {
+                string gm = "auto";
+                if (s.TryGetProperty("game_mode", out var gmo) && gmo.ValueKind == JsonValueKind.Object && gmo.TryGetProperty("mode", out var gmv) && gmv.ValueKind == JsonValueKind.String) gm = gmv.GetString() ?? "auto";
+                SetSeg(gameSeg, Math.Max(0, Array.IndexOf(GameModeValues, gm)));
+                ShowGameTags();
+            }
             if (Fresh("follow_mouse")) SwFollow.IsChecked = B("follow_mouse"); if (Fresh("taskbar_cover")) SwTaskbarCover.IsChecked = B("taskbar_cover");            if (Fresh("hide_on_fullscreen")) SwFull.IsChecked = B("hide_on_fullscreen");
             if (Fresh("start_hidden")) SwStartHidden.IsChecked = !B("start_hidden");
             if (Fresh("keep_on_screen")) SwKeepOn.IsChecked = B("keep_on_screen");

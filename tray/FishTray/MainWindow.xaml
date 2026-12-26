@@ -267,6 +267,18 @@
                                     <TextBlock Text="摇摆强度" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
                                     <Border x:Name="StrengthHost" Background="#6608102F" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Margin="0,8,0,6"/>
                                 </StackPanel>
+                                <!-- 游戏模式（2026-12-26）：打游戏/看番/全屏时把麦克风整条暂停；也可以手动常开或关掉 -->
+                                <ToggleButton x:Name="GameFold" Style="{StaticResource SubFold}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="游戏模式" VerticalAlignment="Center"/>
+                                        <StackPanel x:Name="GameTags" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,2,0,0"/>
+                                    </StackPanel>
+                                </ToggleButton>
+                                <StackPanel x:Name="GamePanel" Visibility="Collapsed" Margin="14,0,0,4">
+                                    <TextBlock Text="打游戏、看番或全屏时，耳朵整条歇着：麦克风不收音、不录音、不识别。" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    <Border x:Name="GameModeHost" Background="#6608102F" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="10" Margin="0,8,0,6"/>
+                                    <TextBlock Text="自动：认出来才停　常开：一直不听　关闭：不检测" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,0,0,4"/>
+                                </StackPanel>
                                 <Grid Margin="0,8">
                                     <TextBlock Text="视线跟着鼠标" VerticalAlignment="Center"/>
                                     <ToggleButton x:Name="SwFollow" Style="{StaticResource Switch}" HorizontalAlignment="Right"/>

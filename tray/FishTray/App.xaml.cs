@@ -81,6 +81,16 @@ public partial class App : System.Windows.Application
             _ = Dispatcher.InvokeAsync(async () => { await System.Threading.Tasks.Task.Delay(1500); await panel.SelfTest(logPath); Shutdown(); });
             return;
         }
+        // 只验“游戏模式”那组按钮的自检：点一下改桌宠的 game_mode，再改回原档，写日志后退出
+        int gameTest = Array.IndexOf(args, "--gametest");
+        if (gameTest >= 0 && gameTest + 1 < args.Length)
+        {
+            var logPath = args[gameTest + 1];
+            panel = new MainWindow();
+            panel.Open();
+            _ = Dispatcher.InvokeAsync(async () => { await System.Threading.Tasks.Task.Delay(1500); await panel.GameModeSelfTest(logPath); Shutdown(); });
+            return;
+        }
         single = new Mutex(true, SingleName, out bool first);
         if (!first)
         {
