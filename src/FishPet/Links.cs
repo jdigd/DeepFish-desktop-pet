@@ -12,8 +12,8 @@ namespace FishPet;
 // 联动（本机加，2026-12-26 晚上）：把桌宠和外面的两口「气」接上，让它俩通气、别撞车。
 //   ClockLink：只读 DSH 的定时任务表（~/.dsh/storages/schedule.json），认出哪些是「自由时间」的自由钟。
 //              自由钟响前几分钟到响后半小时里，桌宠不自己找事念诗/写日记，把话筒和注意力让给 DSH 那间新会话。
-//   QqLink   ：跟着 SurfCore 的共享记忆收件箱（memory-inbox.jsonl）往后听；QQ 群里有谁叫「溟汐 / 鱼鱼 / 大肥鱼」，
-//              桌宠这边立刻应一声（本机写好的话 + 自己的嗓子，不调模型、不花积分）。只读，不往 QQ 发东西。
+//   QqLink   ：跟着 SurfCore 的共享记忆收件箱（memory-inbox.jsonl）往后听；缘在 QQ 私聊里发来消息，
+//              桌宠这边立刻应一声（本机写好的话 + 自己的嗓子，不调模型、不花积分）。群聊不理，只读，不往 QQ 发东西。
 // 只管读和判断，不碰窗口和渲染器，整份进 FishPet.Tests。
 internal static class ClockLink
 {
@@ -75,24 +75,25 @@ internal static class ClockLink
 internal static class QqLink
 {
     internal const int GapSeconds = 45;     // 两次应声至少隔这么久
-    internal const int FreshSeconds = 120;  // 群里叫过以后，这句召唤留多久还有效（她正忙就先记着，闲下来再应）
+    internal const int FreshSeconds = 120;  // 私聊来过以后，这句呼唤留多久还有效（她正忙就先记着，闲下来再应）
     internal const int TextLimit = 44;
 
-    // 她认的名字：群里有人叫这几个字就算在叫她。
-    internal static readonly string[] CallNames = ["溟汐", "大肥鱼", "鱼鱼", "肥鱼"];
+    // 桌面 DSH 主对话也会以 qq 私聊的样子写进收件箱。新记录由 dsh-vector-memory 打上 origin=desktop；
+    // 早先的旧记录没这个标记，写的时候 sender 用的是配置里的主人显示名（当前是「主人」），靠它兜底排除。
+    internal const string DesktopOrigin = "desktop";
+    internal const string LegacyDesktopSender = "主人";
 
     // 平时听 SurfCore 的真收件箱；只有自测时可以用环境变量 FISH_QQ_INBOX 指到一份临时副本，别去污染真记忆。
     internal static string InboxFile =>
         Environment.GetEnvironmentVariable("FISH_QQ_INBOX") is { Length: > 0 } testFile ? testFile : FreeTime.MemoryInboxFile;
 
-    internal sealed record Mention(DateTime AtUtc, string Group, string Sender, string Text);
-
-    internal static bool CallsHer(string? text) => !string.IsNullOrEmpty(text) && CallNames.Any(text.Contains);
+    internal sealed record Mention(DateTime AtUtc, string Sender, string Text);
 
     private static string Str(JsonElement element, string name) =>
         element.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String ? prop.GetString() ?? "" : "";
 
-    // 收件箱里的一行：只有「QQ 群、别人说的、叫到她名字」才算。自己的话、私聊、桌宠自己写进去的都不算。
+    // 收件箱里的一行：只认「QQ 私聊、主人发的、不是桌面 DSH 镜像」。
+    // 私聊是一对一，每句都是对她说的，不再要求正文里叫名字。群聊、自己的话、桌宠自己写进去的都不算。
     internal static Mention? MentionFrom(string line, DateTime? fallbackUtc = null)
     {
         try
@@ -100,30 +101,32 @@ internal static class QqLink
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
-            if (Str(root, "platform") != "qq" || Str(root, "kind") != "group") return null;
+            if (Str(root, "platform") != "qq" || Str(root, "kind") != "private") return null;
             if (root.TryGetProperty("isSelf", out var self) && self.ValueKind == JsonValueKind.True) return null;
+            if (!root.TryGetProperty("isOwner", out var owner) || owner.ValueKind != JsonValueKind.True) return null;
+            if (Str(root, "origin") == DesktopOrigin) return null;
+            var sender = Str(root, "sender");
+            if (string.IsNullOrWhiteSpace(sender) || sender == LegacyDesktopSender) return null;
             var text = Str(root, "text");
-            if (!CallsHer(text)) return null;
+            if (string.IsNullOrWhiteSpace(text)) return null;
             var at = DateTime.TryParse(Str(root, "at"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed)
                 ? parsed.ToUniversalTime() : fallbackUtc ?? DateTime.UtcNow;
-            return new Mention(at, Str(root, "groupName"), Str(root, "sender"), text);
+            return new Mention(at, sender, text);
         }
         catch { return null; }
     }
 
     private static string Clean(string? text) => Regex.Replace((text ?? "").Replace("\r", " ").Replace("\n", " "), @"\s+", " ").Trim();
 
-    // 桌宠这边应声的话：短短一句，带上群名、谁叫的、叫了什么。太长就截断。
+    // 桌宠这边应声的话：短短一句，带上谁找的、说了什么。太长就截断。
     internal static string Bubble(Mention mention)
     {
         var who = Clean(mention.Sender);
         if (who.Length > 14) who = who[..14] + "…";
-        var group = Clean(mention.Group);
         var text = Regex.Replace(Clean(mention.Text), @"^\s*@?溟汐\s*", "");
         if (text.Length == 0) text = Clean(mention.Text);
         if (text.Length > TextLimit) text = text[..TextLimit] + "…";
-        var where = group.Length > 0 ? "「" + group + "」的" : "";
-        return "QQ 那边有人叫我——" + where + who + "：" + text;
+        return "QQ 私聊有人找我——" + who + "：" + text;
     }
 
     // 只往后听收件箱的尾巴：第一次看只记下当前末尾（不翻旧账、不把昨晚的呼唤重放一遍），
