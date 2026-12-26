@@ -1721,10 +1721,11 @@ internal sealed partial class PetWindow : Window
         filled.TryAdd("等级", affection.LevelName); // 升级、降级的台词里本来就有 {等级}
         string? why =
             standby || hiding || hiddenForFullscreen || test ? "她收着或被全屏盖住，不叫她出场" :
+            behavior.DoNotDisturb || presenceAway ? "她正安静着（你在看番/打游戏，或不在），不演" :
             focus.Now == FocusTimer.Phase.Work && (!def.Priority || BriefEvents.Contains(name)) && !FocusEvent(name) ? "在专注，不打扰" :
             events.Cooling(def, now) ? "冷却中" :
             // 在说话、放语音、哄睡演出、被面板摆着姿势：谁都让位
-            exiting || speech.IsSaying || silent != null || coaxAutoReturn || (panelHold && body.Posing) ? "她在说话或被摆着姿势" :
+            exiting || speech.IsSaying || silent != null || coaxAutoReturn || Singing || (panelHold && body.Posing) ? "她在说话、唱歌或被摆着姿势" :
             // 平常的事件只在她闲着时演；“优先”的可以打断闲时的嘀咕、小剧场、被碰的反应
             !def.Priority && (MutterBlocked || textIdleActive || behavior.Showing != null) ? "她在忙别的" : null;
         if (why != null) return Tools.Text(new { played = false, reason = why });

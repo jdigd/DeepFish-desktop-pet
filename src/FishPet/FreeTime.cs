@@ -40,6 +40,7 @@ internal static class FreeTime
     }
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions LineJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }; // 收件箱一行一条，不能换行
 
     // 白天才自己玩（8:00–23:00），半夜不嘀咕。
     internal static bool WindowOk(DateTime local) => local.Hour >= 8 && local.Hour < 23;
@@ -171,6 +172,39 @@ internal static class FreeTime
             File.AppendAllText(journalFile, $"## {entry.At} · {Label(entry.Kind)}\n\n{entry.Text}\n\n", Encoding.UTF8);
         }
         catch (Exception error) { Places.Log("自由时光本写不进去：" + error.Message); }
+    }
+
+    // 共享的记忆收件箱（SurfCore 角色目录下）：格式和 QQ 桥、桌宠对话写进去的一样，platform=pet、isSelf=true。
+    // SurfCore 的记忆卡维护器会把它并进「桌宠 · 溟汐主动说：…」一条，QQ / 桌宠 / 睡前小结都读得到。
+    internal static string MemoryInboxFile => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dsh", "surfcore", "characters", "char-mxoqe4x6", "memory", "memory-inbox.jsonl");
+
+    internal static string MemoryText(Entry entry)
+    {
+        var kind = entry.Kind == "poem" ? "小诗" : "小日记";
+        var plain = string.Join(entry.Kind == "poem" ? "，" : " ", Split(Body.Strip(entry.Text)).Select(line => line.Trim()));
+        return $"自由时光 · 我自己待着的时候写了{kind}：{plain}";
+    }
+
+    // 把这一笔也写进共享记忆收件箱（只追加一行 JSON；收件箱不在就跳过，不新建文件）。
+    internal static bool Remember(Entry entry, string? inboxFile = null)
+    {
+        try
+        {
+            var file = inboxFile ?? MemoryInboxFile;
+            if (!File.Exists(file)) return false;
+            var at = DateTime.TryParseExact(entry.At, "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var local)
+                ? local.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ") : DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+            var text = MemoryText(entry);
+            var line = JsonSerializer.Serialize(new
+            {
+                at, platform = "pet", kind = "private", sender = "溟汐", senderId = "", groupId = "", groupName = "",
+                isOwner = false, isSelf = true, conversationKey = "pet", @private = true, direct = true, quoteSelf = false, text,
+            }, LineJson);
+            File.AppendAllText(file, line + "\n", new UTF8Encoding(false));
+            return true;
+        }
+        catch (Exception error) { Places.Log("自由时光写进共享记忆失败：" + error.Message); return false; }
     }
 
     // 翻最近几笔（给 my_free_time / 自己看）。

@@ -92,6 +92,7 @@ internal sealed partial class PetWindow
                 Tell = FreeTime.Tell(kind, plain, random),
             };
             FreeTime.Record(FreeJournalFile, entry);
+            FreeTime.Remember(entry); // 也记进共享的记忆收件箱（platform=pet）：QQ 那边和记忆卡里也读得到
             freeBook.Last = entry;
             freeBook.Pending = entry;
             FreeTime.SaveState(FreeStateFile, freeBook);

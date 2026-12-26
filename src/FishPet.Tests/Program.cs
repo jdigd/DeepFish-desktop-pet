@@ -1139,6 +1139,23 @@ void VerifyFreeTime()
         var loaded = FreeTime.LoadState(stateFile);
         Check(loaded.Pending?.Tell == entry.Tell && loaded.Last?.Kind == "poem", "状态存得进读得回");
         Check(FreeTime.Fresh(entry, new DateTime(2026, 12, 26, 18, 0, 0)) && !FreeTime.Fresh(entry, new DateTime(2026, 12, 27, 0, 0, 0)), "没讲出去的小事只留几个小时");
+        // 自由时光进共享记忆收件箱（platform=pet、isSelf）：一行一条合法 JSON，平台、自己说的、正文都对；收件箱不在就不写。
+        var inbox = Path.Combine(dir, "memory-inbox.jsonl");
+        Check(!FreeTime.Remember(entry, inbox) && !File.Exists(inbox), "没有收件箱就不新建");
+        File.WriteAllText(inbox, "{\"text\":\"旧的一行\"}\n");
+        Check(FreeTime.Remember(entry, inbox), "自由时光能写进共享记忆收件箱");
+        var lines = File.ReadAllLines(inbox);
+        Check(lines.Length == 2 && lines[0] == "{\"text\":\"旧的一行\"}", "只追加一行，旧的不动");
+        using (var doc = System.Text.Json.JsonDocument.Parse(lines[1]))
+        {
+            var root = doc.RootElement;
+            Check(root.GetProperty("platform").GetString() == "pet" && root.GetProperty("isSelf").GetBoolean() && root.GetProperty("isOwner").GetBoolean() == false
+                && root.GetProperty("conversationKey").GetString() == "pet" && root.GetProperty("private").GetBoolean() && root.GetProperty("sender").GetString() == "溟汐",
+                "收件箱那行和桌宠自己的话同一副格式");
+            Check(root.GetProperty("text").GetString()!.Contains("小诗") && root.GetProperty("text").GetString()!.Contains("甲，乙") && root.GetProperty("at").GetString()!.StartsWith("2026-12-26T"),
+                "正文写着是小诗、带了内容、时间转成了 UTC：" + root.GetProperty("text").GetString());
+        }
+        Check(FreeTime.MemoryText(new FreeTime.Entry { Kind = "diary", Text = "〔半睁〕第一句\n第二句" }).StartsWith("自由时光 · 我自己待着的时候写了小日记：第一句 第二句"), "小日记的正文去掉〔〕连成一句");
     }
     finally { try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { } }
 }
